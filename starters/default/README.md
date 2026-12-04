@@ -6,7 +6,7 @@ This folder is a project's factory: the `.sous/` that `sous init` copies
 into a repository tracked on GitHub or in bd. It wires Matt Pocock's engineering
 skills into flows the `sous` engine runs without a human: `implement` and
 `tdd` write the code, `code-review` judges it, `tdd` again fixes what the
-review found, `resolving-merge-conflicts` brings the base branch in, and
+review found, the `sync-resolve` step brings the base branch in, and
 `to-spec`, `to-tickets` and `grilling` turn an idea into a spec and
 sub-issues during `/sous-plan`. The skills do the craft. The flow decides
 what happens next: routes are conditions in YAML, evals are code, review

@@ -18,15 +18,20 @@ and report.
 
 ## How to work
 
-- Conflicts: follow `{{ctx.skillsDir}}/resolving-merge-conflicts/SKILL.md`,
-  with these overrides:
-  - Primary sources are the commit messages on both sides, this branch's
-    spec below and the spec folders beside `{{ctx.specDir}}/` of whatever
-    landed on `{{baseBranch}}`. There is no issue tracker to consult; do not
-    touch it.
-  - Preserve both intents. Where they conflict, the behaviour already on
-    `{{baseBranch}}` wins unless this branch's spec explicitly changes it;
-    say so in the summary.
+- Conflicts, in this order:
+  1. See the state: `git status`, the conflicting files, and the history
+     of both sides (`git log --merge`).
+  2. Find the primary sources of every conflict and understand why each
+     side made its change: the commit messages on both sides, this
+     branch's spec below and the spec folders beside `{{ctx.specDir}}/` of
+     whatever landed on `{{baseBranch}}`. There is no issue tracker to
+     consult; do not touch it.
+  3. Resolve every hunk. Preserve both intents. Where they conflict, the
+     behaviour already on `{{baseBranch}}` wins unless this branch's spec
+     explicitly changes it; say so in the summary. Do not invent new
+     behaviour. Always resolve; never abort.
+  4. Check the resolution as below, then stage everything and conclude
+     the merge (see the commit rules).
 - Failing checks: find what the merge broke, from both sides of it, and fix
   the cause. The same rule decides between the two intents. Do not weaken,
   skip or delete tests.

@@ -22,14 +22,16 @@ report.
 - The change under discussion is `git diff {{diffRange}}`; its design is
   the spec at the end of these instructions.
 - Follow `{{ctx.skillsDir}}/tdd/SKILL.md` for behaviour changes: a failing test
-  first where a finding points at missing or wrong behaviour.
+  first where a finding points at missing or wrong behaviour. Wherever a
+  skill says to call the Skill tool with "<name>", read and follow
+  `{{ctx.skillsDir}}/<name>/SKILL.md` instead.
 - Do not run the full test suite.
 - Where an acceptance criterion names a full build or the test suite, this
   step's evaluation is the authority: it runs them after you. Do not run them;
   report that criterion as covered by the evaluation, not as unconfirmed.
 - Run single test classes for the red → green loop.
-- Do not run `/code-review`; a separate reviewer runs after you. Do not touch
-  the issue tracker.
+- Do not run the code-review skill; a separate reviewer runs after you. Do
+  not touch the issue tracker.
 - Fix the cause, not the symptom. Keep the change to what the input asks for.
 
 ## Decisions you make while fixing

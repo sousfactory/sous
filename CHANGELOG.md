@@ -7,6 +7,29 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ## Unreleased
 
+### Changed
+
+- **Starter: the vendored skills are re-vendored from mattpocock/skills
+  `72188b2` (2026-12-04), was `ed37663`.** Copy `.sous/skills/` from the
+  new starter, and carry these over into prompts you adapted:
+  - `codebase-design` is new, beside the others: `tdd` points at it for
+    the module, interface and seam vocabulary.
+  - `resolving-merge-conflicts` is gone upstream; its steps are folded into
+    `steps/sync-resolve/prompt.md`, which names no skill folder now.
+  - `domain-modeling` keeps the glossary in `GLOSSARY.md`
+    (`GLOSSARY-MAP.md`, `GLOSSARY-FORMAT.md`), was `CONTEXT.md`. An
+    existing `CONTEXT.md` stays: `/sous-plan` reads it as the glossary
+    while `GLOSSARY.md` is missing and renames it when it first writes a
+    term, committed with the spec.
+  - `grilling` asks in rounds (the whole frontier, numbered, a
+    recommendation each, worded so "yes" accepts it); `plan.md` says so
+    instead of "one question at a time".
+  - Skills call each other with "call the Skill tool with "name"". The
+    `implement` and `fix` prompts, and `plan.md`, map that and `/name` to
+    the vendored copy; `implement` skips the skill's ticket fetch and its
+    final code-review; `review` replaces the skill's diff command and
+    two-heading report with its own.
+
 ### Fixed
 
 - **`sous-run` skill: the status answer renders as markdown.** The layout block is marked as markdown source to write as plain text, not inside a code fence, so the table shows as a table; blank lines keep the mode, daemon and UI lines apart; a title prefixed with the entry's name (`<name>: …`) drops the prefix in the table.

@@ -25,7 +25,11 @@ the issue tracker.
 
 Follow `{{ctx.skillsDir}}/code-review/SKILL.md` with these overrides:
 
-- The fixed point is `{{diffRange}}` (already pinned; do not ask).
+- The fixed point is `{{diffRange}}` (already pinned; do not ask). The
+  diff is the command under "What to review"; it replaces the skill's
+  `git diff --merge-base` form and its untracked-files listing, and the
+  skill's check that the fixed point resolves and the diff is non-empty
+  applies to that command.
 - The spec source is the acceptance text above; do not look for an issue
   tracker and do not run any `/setup-*` command.
 - An `## Assumptions` section in the acceptance text lists choices the plan
@@ -45,6 +49,10 @@ Follow `{{ctx.skillsDir}}/code-review/SKILL.md` with these overrides:
 - Run both axes yourself, in sequence, if you cannot spawn sub-agents.
 - On the Standards axis, also report tests that are tautological,
   implementation-coupled, weakened or deleted.
+- The output contract at the end replaces the skill's report: give each
+  finding of either axis its severity on the scale below, and answer in
+  that contract, not under the skill's `## Standards` and `## Spec`
+  headings.
 
 ## Severity
 

@@ -157,7 +157,7 @@ const REQUIRED_SKILLS = [
   ".sous/skills/grilling/SKILL.md",
   ".sous/skills/domain-modeling/SKILL.md",
   ".sous/skills/domain-modeling/ADR-FORMAT.md",
-  ".sous/skills/domain-modeling/CONTEXT-FORMAT.md",
+  ".sous/skills/domain-modeling/GLOSSARY-FORMAT.md",
   ".sous/skills/to-spec/SKILL.md",
   ".sous/skills/to-tickets/SKILL.md",
 ];
@@ -179,6 +179,58 @@ describe("step READMEs", () => {
     expect(text.startsWith(`# ${name}\n`)).toBe(true);
     for (const row of ["Kind", "Inputs", "Output", "Eval", "Used by"]) expect(text, `${name}: ${row} row`).toContain(`| ${row} |`);
     expect(text.split("\n").length).toBeLessThanOrEqual(20);
+  });
+});
+
+describe("the prompts agree with the vendored skills' wording", () => {
+  const prompt = (name: string): string => {
+    const step = loadStep(join(root, "steps", name));
+    if (step.run?.kind !== "prompt") throw new Error(`${name} is not a prompt step`);
+    return step.run.prompt;
+  };
+  const flat = (text: string): string => text.replace(/\s+/g, " ");
+
+  it("no step prompt nor the plan prompt quotes /tdd or /code-review as a call", () => {
+    for (const [name, text] of [...WORK_STEPS.map((n) => [n, prompt(n)]), ["sync-resolve", prompt("sync-resolve")], ["plan.md", plan]]) {
+      expect(text, `${name} quotes /tdd`).not.toMatch(/`\/tdd`|\/tdd\b(?!\/)/);
+      expect(text, `${name} quotes /code-review`).not.toMatch(/`\/code-review`|(?<![\w/}])\/code-review\b(?!\/)/);
+    }
+  });
+
+  it("implement and fix map a call of the Skill tool to the vendored copy", () => {
+    for (const name of ["implement", "fix"]) expect(flat(prompt(name)), name).toContain('call the Skill tool with "<name>"');
+    for (const name of ["implement", "fix"]) expect(prompt(name), name).toContain("{{ctx.skillsDir}}/<name>/SKILL.md");
+  });
+
+  it("implement skips the skill's ticket fetch and its final code-review", () => {
+    const text = flat(prompt("implement"));
+    expect(text).toMatch(/Skip fetching the ticket and its spec/);
+    expect(text).toMatch(/Skip its final call to the Skill tool with "code-review"/);
+  });
+
+  it("review replaces the skill's diff command and report shape with the step's", () => {
+    const text = flat(prompt("review"));
+    expect(text).toMatch(/replaces the skill's `git diff --merge-base` form/);
+    expect(text).toMatch(/The output contract at the end replaces the skill's report/);
+  });
+
+  it("sync-resolve carries its own conflict instructions: no skill folder, both intents, never abort", () => {
+    const text = prompt("sync-resolve");
+    expect(text).not.toMatch(/\{\{ctx\.skillsDir\}\}/);
+    expect(text).not.toContain("resolving-merge-conflicts");
+    expect(text).toContain("Preserve both intents");
+    expect(text).toMatch(/never abort/);
+    expect(text).toMatch(/Never `git merge --abort`/);
+  });
+
+  it("plan.md grills in rounds, maps the Skill tool and reads an older CONTEXT.md as the glossary", () => {
+    const text = flat(plan);
+    expect(text).not.toMatch(/one question at a time/);
+    expect(text).toMatch(/in rounds/);
+    expect(text).toMatch(/worded so "yes" accepts it/);
+    expect(text).toMatch(/call the Skill tool with its name/);
+    expect(text).toMatch(/Where `GLOSSARY\.md` \(`GLOSSARY-MAP\.md`\) is missing and the old file exists, read the old file as the glossary/);
+    expect(plan.match(/CONTEXT\.md/g)?.length, "CONTEXT.md only in the older-glossary note").toBe(2);
   });
 });
 
@@ -530,11 +582,19 @@ describe("skills/sous-plan/SKILL.md", () => {
 });
 
 describe("skills/", () => {
-  const skills = ["code-review", "domain-modeling", "grill-with-docs", "grilling", "implement", "resolving-merge-conflicts", "tdd", "to-spec", "to-tickets"];
+  const skills = ["code-review", "codebase-design", "domain-modeling", "grill-with-docs", "grilling", "implement", "tdd", "to-spec", "to-tickets"];
+  const vendored = readFileSync(join(root, "skills", "VENDORED.md"), "utf8");
 
   it("holds the vendored skills the prompts point at, with the vendoring note", () => {
-    expect(existsSync(join(root, "skills", "VENDORED.md"))).toBe(true);
     expect(existsSync(join(root, "skills", "LICENSE-mattpocock-skills"))).toBe(true);
     for (const skill of skills) expect(existsSync(join(root, "skills", skill, "SKILL.md")), `${skill}/SKILL.md`).toBe(true);
+    for (const file of ["DEEPENING.md", "DESIGN-IT-TWICE.md"]) expect(existsSync(join(root, "skills", "codebase-design", file)), `codebase-design/${file}`).toBe(true);
+    for (const skill of skills) expect(vendored, `VENDORED.md lists ${skill}`).toContain(`\`${skill}\``);
+  });
+
+  it("holds exactly the vendored skills and sous's own, nothing upstream dropped", () => {
+    const folders = readdirSync(join(root, "skills"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
+    expect(folders).toEqual([...skills, "sous-plan", "sous-run"].sort());
+    expect(vendored, "the table no longer lists the removed skill").not.toMatch(/^\|.*resolving-merge-conflicts/m);
   });
 });

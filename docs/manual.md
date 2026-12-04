@@ -1648,6 +1648,22 @@ folders over the vendored ones verbatim, note the commit in
 file name `SKILL.md`, and adjust the prompt's overrides where it says
 what to skip or change in the skill.
 
+A skill reaches another one by slash command (`/<name>`) or by saying
+"call the Skill tool with "<name>"". The run phase's agents have no Skill
+tool for the vendored copies, so the `implement` and `fix` prompts map
+either form to `{{ctx.skillsDir}}/<name>/SKILL.md`, and `plan.md` maps it
+to `.sous/skills/<name>/SKILL.md`; a skill one of them names this way
+(`tdd` names `codebase-design`) is vendored beside it. Upstream dropped
+`resolving-merge-conflicts`; the `sync-resolve` prompt carries its
+conflict-resolution steps itself.
+
+The domain-modeling skill keeps the glossary in `GLOSSARY.md` (or
+`GLOSSARY-MAP.md` and the files it lists); earlier versions named it
+`CONTEXT.md` (`CONTEXT-MAP.md`). In a project that still has the old file
+and no new one, the `/sous-plan` session reads the old file as the
+glossary, renames it to the new name when it first writes a term, and
+commits the rename with the spec. Nothing renames it before that.
+
 **Check:** `npx vitest run test/prompts.test.ts`.
 
 ## 24. Troubleshooting

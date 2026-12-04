@@ -27,10 +27,14 @@ the reviewer gets them with the task.
 
 Follow the skill in `{{ctx.skillsDir}}/implement/SKILL.md`, with these overrides:
 
-- Where it says `/tdd`, follow `{{ctx.skillsDir}}/tdd/SKILL.md` (and its
-  `tests.md` and `mocking.md`). Pick the seams yourself: the acceptance
-  criteria are the pre-agreed seams; do not ask for confirmation.
-- Skip its final `/code-review` step; a separate reviewer runs after you.
+- Wherever a skill says to call the Skill tool with "<name>" (or names
+  `/<name>`), read and follow `{{ctx.skillsDir}}/<name>/SKILL.md` instead.
+- For "tdd", follow `{{ctx.skillsDir}}/tdd/SKILL.md` (and its `tests.md`
+  and `mocking.md`). Pick the seams yourself: the acceptance criteria are
+  the pre-agreed seams; do not ask for confirmation.
+- Skip fetching the ticket and its spec; both are in this prompt.
+- Skip its final call to the Skill tool with "code-review"; a separate
+  reviewer runs after you.
 - Skip its full test suite run at the end; do not run the full test suite.
 - Where an acceptance criterion names a full build or the test suite, this
   step's evaluation is the authority: it runs them after you. Do not run them;

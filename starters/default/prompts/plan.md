@@ -136,8 +136,10 @@ Look for an existing spec in the target: `ls -d specs/<ISSUE>-*/ 2>/dev/null`.
   `docs/adr/` before step 6. They are the source of truth for how code is
   written and verified; the spec must not contradict them.
 <!-- ADAPT: The skills under `.sous/skills/` are vendored from https://github.com/mattpocock/skills (grill-with-docs, grilling, domain-modeling, to-spec, to-tickets; see `.sous/skills/VENDORED.md`); copy them or point at your own. -->
-- Where a vendored skill names another skill by slash command, use the
-  vendored copy under `.sous/skills/`. The issue, its children and the spec
+- Where a vendored skill names another skill, by slash command (`/<name>`)
+  or by telling you to call the Skill tool with its name ("call the Skill
+  tool with "grilling""), use the vendored copy
+  `.sous/skills/<name>/SKILL.md`. The issue, its children and the spec
   file are the outputs; the kinds are the only classification you ever set.
   Never set a state label: the run phase owns the state labels apart from
   `<labels>:ready` (`sous:ready`), which you set only on a yes at the
@@ -152,9 +154,17 @@ Look for an existing spec in the target: `ls -d specs/<ISSUE>-*/ 2>/dev/null`.
   human's: ask, recommend an answer, wait.
 <!-- ADAPT: The folders the session may write: spec folder, decision records, glossary. -->
 - You may edit files only under `specs/<ISSUE>-<slug>/`, `docs/adr/` and the
-  glossary (`CONTEXT.md`) that the domain-modeling skill maintains. Never
+  glossary (`GLOSSARY.md`, or `GLOSSARY-MAP.md` and the files it lists)
+  that the domain-modeling skill maintains. Never
   create branches, never touch `.sous/worktrees/` beyond the target worktree,
   never run `./sous`.
+- **An older glossary.** Earlier versions of the domain-modeling skill
+  kept the glossary in `CONTEXT.md` (and `CONTEXT-MAP.md`). Where
+  `GLOSSARY.md` (`GLOSSARY-MAP.md`) is missing and the old file exists,
+  read the old file as the glossary. When you first write a term, rename
+  it to the new name (`mv CONTEXT.md GLOSSARY.md`, likewise the map and
+  the context files it lists) and edit it there; at the commit in step 9
+  add both names, so the rename is committed with the spec.
 - Do not commit or push anything before the GO gate in step 9.
 
 **Slug rule.** `<slug>` is computed from the issue title exactly like the
@@ -174,8 +184,10 @@ the folder.
 ## 6. Clarify
 
 Follow `.sous/skills/grill-with-docs/SKILL.md`. It drives
-`.sous/skills/grilling/SKILL.md` (one question at a time, with your
-recommended answer, until shared understanding) and
+`.sous/skills/grilling/SKILL.md` (in rounds: each round asks the whole
+frontier of open decisions, numbered, each with your recommended answer and
+worded so "yes" accepts it; facts are looked up, not asked; until shared
+understanding) and
 `.sous/skills/domain-modeling/SKILL.md` (challenge terms, probe with
 scenarios, cross-check the code).
 
@@ -188,7 +200,7 @@ scenarios, cross-check the code).
 - Record durable decisions as ADRs in `docs/adr/` using
   `.sous/skills/domain-modeling/ADR-FORMAT.md` (next free number,
   short), and new domain terms in the glossary per
-  `.sous/skills/domain-modeling/CONTEXT-FORMAT.md`. Offer an ADR only
+  `.sous/skills/domain-modeling/GLOSSARY-FORMAT.md`. Offer an ADR only
   when the decision is hard to reverse, surprising without context, and the
   result of a real trade-off.
 - If the grilling sharpened the problem statement, you may
@@ -314,7 +326,7 @@ Only after GO. The target is the base checkout:
 
 ```bash
 git add specs/<ISSUE>-<slug>/spec.md
-git add docs/adr/<new or changed ADRs> CONTEXT.md   # only the files you touched
+git add docs/adr/<new or changed ADRs> GLOSSARY.md   # only the files you touched
 git commit -m "spec(REF): spec"                     # amend mode: "spec(REF): amend — <short title>"
 git pull --rebase origin <baseBranch>
 git push origin <baseBranch>
@@ -324,7 +336,7 @@ The target is the worktree of a blocked run:
 
 ```bash
 git -C <worktree> add specs/<ISSUE>-<slug>/spec.md
-git -C <worktree> add docs/adr/<new or changed ADRs> CONTEXT.md   # only the files you touched
+git -C <worktree> add docs/adr/<new or changed ADRs> GLOSSARY.md   # only the files you touched
 git -C <worktree> commit -m "spec(REF): amend — <short title>"
 ```
 
