@@ -20,7 +20,7 @@ import { originRepoOf } from "../config/repos.js";
 import { DEFAULT_SETTINGS, oldKeyRefusals, REPO_PLACEHOLDER, SETTINGS_FILE } from "../config/settings.js";
 import { PROJECT_DIR } from "../root.js";
 
-export const USAGE = "usage: sous init [--starter <dir>] [--force] [--no-install] [<path>]";
+export const USAGE = "usage: sous init [--starter <name|dir>] [--force] [--no-install] [<path>]";
 
 /** The starter's wrapper around the installed engine; `--no-install` leaves it out, since no engine is installed beside it. */
 export const WRAPPER = "sous";
@@ -135,21 +135,35 @@ const installSkill = async ({ name, modelInvocable }: InstallEntry, from: string
  */
 export type Served = { name: string; entry?: string };
 
-/** What `sous init` cannot know about the project; printed once the files are in place. */
-export const setupChecklist = (project: string, served?: Served): string[] => [
-  "init: still to do by hand:",
-  `  1. ${join(project, "steps", "verify", "eval.ts")}: fill CHECKS (until then every verify passes with a WARN in the log)`,
-  `  2. ${join(project, "sous.yaml")}: tracker, baseBranch, branch template, lifecycle; engine: names the engines these definitions run on`,
-  `  3. ${join(project, "flows")}/*.yaml: agent models and allowedLabels; create the labels on the tracker (type:task, type:bug, type:feature)`,
-  `  4. ${join(project, "prompts", "plan.md")}: follow its ADAPT notes; it speaks to the tracker through ${join(project, "trackers", "<tracker>.md")} and writes the shapes in ${join(project, "templates")}/`,
-  ...(served === undefined
-    ? [`  5. cd ${project} && ./sous validate && npx vitest run; then ./sous run <issue> --flow bench as a smoke test`]
-    : [
-        `  5. SOUS_ROOT=${project} sous validate; then, in the home repository, sous run ${served.name}#<issue> --flow bench as a smoke test`,
-        `  ${join(project, "package.json")}: serves the editor and the project's tests (npm install there, then npx vitest run); runs need no install here`,
-        ...(served.entry !== undefined ? [`  add to ${join(PROJECT_DIR, SETTINGS_FILE)} here, the home repository: repos: { ${served.name}: ${served.entry} }`] : []),
-      ]),
-];
+/** The project files the checklist items with a file of their own name, relative to the project. */
+export const CHECKLIST_FILES = { checks: join("steps", "verify", "eval.ts"), plan: join("prompts", "plan.md") } as const;
+
+/**
+ * What `sous init` cannot know about the project; printed once the files are
+ * in place. An item naming a file the project lacks (`has` says no) is left
+ * out, so a starter without verify or the plan prompt gets no advice about them.
+ */
+export const setupChecklist = (project: string, served?: Served, has: (file: string) => boolean = () => true): string[] => {
+  const items = [
+    ...(has(CHECKLIST_FILES.checks) ? [`${join(project, CHECKLIST_FILES.checks)}: fill CHECKS (until then every verify passes with a WARN in the log)`] : []),
+    `${join(project, "sous.yaml")}: tracker, baseBranch, branch template, lifecycle; engine: names the engines these definitions run on`,
+    `${join(project, "flows")}/*.yaml: agent models and allowedLabels; create the labels on the tracker (type:task, type:bug, type:feature)`,
+    ...(has(CHECKLIST_FILES.plan) ? [`${join(project, CHECKLIST_FILES.plan)}: follow its ADAPT notes; it speaks to the tracker through ${join(project, "trackers", "<tracker>.md")} and writes the shapes in ${join(project, "templates")}/`] : []),
+    served === undefined
+      ? `cd ${project} && ./sous validate && npx vitest run; then ./sous run <issue> --flow bench as a smoke test`
+      : `SOUS_ROOT=${project} sous validate; then, in the home repository, sous run ${served.name}#<issue> --flow bench as a smoke test`,
+  ];
+  return [
+    "init: still to do by hand:",
+    ...items.map((item, i) => `  ${i + 1}. ${item}`),
+    ...(served === undefined
+      ? []
+      : [
+          `  ${join(project, "package.json")}: serves the editor and the project's tests (npm install there, then npx vitest run); runs need no install here`,
+          ...(served.entry !== undefined ? [`  add to ${join(PROJECT_DIR, SETTINGS_FILE)} here, the home repository: repos: { ${served.name}: ${served.entry} }`] : []),
+        ]),
+  ];
+};
 
 /** The `engine:` line `sous init` writes, aligned with the starter's commented settings. */
 export const engineLine = (version: string): string => `${`engine: ${initialRange(version)}`.padEnd(50)}# the engines these definitions are written for; others refuse them`;
@@ -232,12 +246,29 @@ const trackerRepoOf = (text: string): unknown => {
 /** Folders a starter checkout may contain that a fresh project must not inherit. */
 const SKIPPED = new Set(["node_modules", "logs", "runs", "locks", ".lock"]);
 
-/** The starter bundled with the engine: `<package>/starter`, whether this file runs from `src/` or from `dist/src/`. */
-export const defaultStarterDir = (): string => {
+/** The folder of the starters bundled with the engine, one folder each: `<package>/starter`, whether this file runs from `src/` or from `dist/src/`. */
+export const bundledStartersDir = (): string => {
   const here = dirname(fileURLToPath(import.meta.url));
   const pkg = here.endsWith(join("dist", "src", "commands")) ? join(here, "..", "..", "..") : join(here, "..", "..");
   return join(pkg, "starter");
 };
+
+/** The bundled starter `sous init` copies without `--starter`. */
+export const DEFAULT_STARTER = "default";
+
+/** The bundled default starter: `<package>/starter/default`. */
+export const defaultStarterDir = (): string => join(bundledStartersDir(), DEFAULT_STARTER);
+
+/**
+ * A `--starter` value that names a bundled starter rather than a folder: no
+ * path separator and no leading `.`, so a folder in the current directory is
+ * reached as `./<dir>`.
+ */
+export const isStarterName = (value: string): boolean => !/[\\/]/.test(value) && !value.startsWith(".");
+
+/** The names of the bundled starters in `dir`, sorted; none when the folder is missing. */
+const starterNames = async (dir: string): Promise<string[]> =>
+  existsSync(dir) ? (await readdir(dir, { withFileTypes: true })).filter((e) => e.isDirectory()).map((e) => e.name).sort() : [];
 
 /** `path`: the repository to initialise, when not the current one. */
 export type InitArgs = { starter?: string; force: boolean; install: boolean; path?: string };
@@ -253,7 +284,7 @@ export const parseInitArgs = (args: readonly string[]): InitArgs | { error: stri
     else if (arg === "--no-install") install = false;
     else if (arg === "--starter") {
       starter = args[++i];
-      if (starter === undefined || starter.startsWith("--")) return { error: `--starter needs a folder\n${USAGE}` };
+      if (starter === undefined || starter.startsWith("--")) return { error: `--starter needs a bundled starter's name or a folder\n${USAGE}` };
     } else if (arg !== undefined && !arg.startsWith("-")) {
       if (path !== undefined) return { error: `one path at most, got ${path} and ${arg}\n${USAGE}` };
       path = arg;
@@ -267,8 +298,8 @@ export type InitDeps = {
   repoRoot: string;
   /** What a path argument is relative to; `repoRoot` unless set. */
   cwd?: string;
-  /** Replaces the bundled starter; tests point it at a temp folder. */
-  defaultStarter?: string;
+  /** Replaces the folder of the bundled starters; tests point it at a temp folder. */
+  starters?: string;
   exec?: Exec;
   /** The version `engine:` is written for; the running engine's unless a test sets it. */
   engineVersion?: string;
@@ -286,9 +317,15 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   }
   const { exec = defaultExec, out, err } = deps;
   const repoRoot = parsed.path !== undefined ? resolve(deps.cwd ?? deps.repoRoot, parsed.path) : deps.repoRoot;
-  const starter = parsed.starter ?? deps.defaultStarter ?? defaultStarterDir();
+  const bundled = deps.starters ?? bundledStartersDir();
+  const named = parsed.starter === undefined || isStarterName(parsed.starter);
+  const starter = named ? join(bundled, parsed.starter ?? DEFAULT_STARTER) : (parsed.starter ?? "");
+  if (parsed.starter !== undefined && named && !existsSync(starter)) {
+    err(`sous init: no bundled starter ${parsed.starter}; pick one of ${(await starterNames(bundled)).join(", ")}, or pass a folder as --starter <dir>`);
+    return 2;
+  }
   if (!existsSync(starter)) {
-    err(`sous init: no starter at ${starter}; pass --starter <dir>`);
+    err(`sous init: no starter at ${starter}; pass --starter <name|dir>`);
     return 2;
   }
   const starterSettings = join(starter, SETTINGS_FILE);
@@ -344,15 +381,16 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   if (trackerRepoOf(await readFile(settingsFile, "utf8")) === REPO_PLACEHOLDER) {
     out(`init: the checkout has no github.com origin; set tracker.repo in ${join(project, SETTINGS_FILE)} to the owner/name of the repository the issues live in`);
   }
+  const has = (file: string): boolean => existsSync(join(target, file));
   if (!parsed.install) {
     const entry = resolve(repoRoot) === resolve(deps.repoRoot) ? undefined : relative(deps.repoRoot, repoRoot);
-    for (const line of setupChecklist(project, { name: basename(repoRoot), ...(entry !== undefined ? { entry } : {}) })) out(line);
+    for (const line of setupChecklist(project, { name: basename(repoRoot), ...(entry !== undefined ? { entry } : {}) }, has)) out(line);
     return 0;
   }
 
   // Last, so a registry hiccup leaves a complete project behind: rerun `npm install` in .sous/ and go on.
   const npm = await exec("npm", ["install"], { cwd: target });
-  const checklist = setupChecklist(project);
+  const checklist = setupChecklist(project, undefined, has);
   if (npm.code !== 0) {
     err(`sous init: npm install failed in ${target} (exit ${npm.code}); the project is in place, run it again there\n${npm.stderr.trim()}`);
     for (const line of checklist) out(line);

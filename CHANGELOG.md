@@ -62,6 +62,19 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
     final code-review; `review` replaces the skill's diff command and
     two-heading report with its own.
 
+### Added
+
+- **A minimal bundled starter: `sous init --starter minimal`.** It copies
+  the `bench` flow with its module step `hello-world` and agent step
+  `tell-a-joke`, the `sous-run` skill, the tracker sheets, the test harness
+  and a README on adding a step and a flow: the start for writing your own
+  flows, with no plan prompt, templates or vendored skills. `--starter`
+  now takes a bundled starter's name (`default`, `minimal`) or a folder; a
+  name that is not bundled is refused with the bundled ones. The package
+  carries the starters as `starter/default` and `starter/minimal`; `sous
+  init` without the flag copies the default as before. The checklist init
+  prints leaves out the items whose files the copied starter lacks.
+
 ### Fixed
 
 - **`sous-run` skill: the status answer renders as markdown.** The layout block is marked as markdown source to write as plain text, not inside a code fence, so the table shows as a table; blank lines keep the mode, daemon and UI lines apart; a title prefixed with the entry's name (`<name>: …`) drops the prefix in the table.

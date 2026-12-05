@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
-import { defaultStarterDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, trackerBlock } from "../../src/commands/init.js";
+import { bundledStartersDir, defaultStarterDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, trackerBlock } from "../../src/commands/init.js";
 import { loadSettings } from "../../src/config/settings.js";
 import { homeRunCommand, type RunChild } from "../../src/commands/homerun.js";
 import { runEngineRefusal } from "../../src/commands/run.js";
@@ -77,18 +77,19 @@ const setup = async (origin: string | null = "git@github.com:acme/web.git") => {
 };
 
 describe("parseInitArgs", () => {
-  it("takes --starter <dir>, --force, --no-install and one path, nothing else", () => {
+  it("takes --starter <name|dir>, --force, --no-install and one path, nothing else", () => {
     expect(parseInitArgs([])).toEqual({ force: false, install: true });
     expect(parseInitArgs(["--starter", "/s", "--force"])).toEqual({ starter: "/s", force: true, install: true });
     expect(parseInitArgs(["--no-install", "../api"])).toEqual({ force: false, install: false, path: "../api" });
     expect(parseInitArgs(["../api", "../web"])).toMatchObject({ error: expect.stringContaining("one path at most") });
-    expect(parseInitArgs(["--starter"])).toMatchObject({ error: expect.stringContaining("--starter needs a folder") });
-    expect(parseInitArgs(["--starter", "--force"])).toMatchObject({ error: expect.stringContaining("--starter needs a folder") });
+    expect(parseInitArgs(["--starter"])).toMatchObject({ error: expect.stringContaining("--starter needs a bundled starter's name or a folder") });
+    expect(parseInitArgs(["--starter", "--force"])).toMatchObject({ error: expect.stringContaining("--starter needs a bundled starter's name or a folder") });
     expect(parseInitArgs(["-x"])).toMatchObject({ error: expect.stringContaining("unknown option -x") });
   });
 
-  it("looks for the bundled starter next to the package", () => {
-    expect(defaultStarterDir()).toMatch(/packages\/core\/starter$/);
+  it("looks for the bundled starters next to the package, the default among them", () => {
+    expect(bundledStartersDir()).toMatch(/packages\/core\/starter$/);
+    expect(defaultStarterDir()).toMatch(/packages\/core\/starter\/default$/);
   });
 });
 
@@ -107,6 +108,16 @@ describe("setupChecklist", () => {
     expect(lines[4]).toContain("trackers/<tracker>.md");
     expect(lines[5]).toContain("cd .sous && ./sous validate && npx vitest run");
     expect(lines[5]).toContain("./sous run <issue> --flow bench");
+  });
+
+  it("leaves out the items whose files the project lacks, numbering the rest", () => {
+    const lines = setupChecklist(".sous", undefined, (file) => !["steps/verify/eval.ts", "prompts/plan.md"].includes(file));
+    expect(lines).toHaveLength(4);
+    expect(lines.join("\n")).not.toContain("eval.ts");
+    expect(lines.join("\n")).not.toContain("plan.md");
+    expect(lines[1]).toMatch(/^  1\. \.sous\/sous\.yaml: tracker/);
+    expect(lines[2]).toMatch(/^  2\. \.sous\/flows\/\*\.yaml/);
+    expect(lines[3]).toMatch(/^  3\. cd \.sous && \.\/sous validate/);
   });
 });
 
@@ -228,7 +239,7 @@ describe("initCommand", () => {
     expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-plan", "SKILL.md"), "utf8")).toBe(PLAN);
     expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), "utf8")).toBe("# run\n");
     expect(s.out).toContain(`init: installed implement, tdd, sous-plan, sous-run in ${join(s.repoRoot, ".claude", "skills")} and ${join(s.repoRoot, ".agents", "skills")}`);
-    expect(s.out.slice(-6)).toEqual(setupChecklist(".sous"));
+    expect(s.out.slice(-4)).toEqual(setupChecklist(".sous", undefined, () => false));
     expect(validateProject(root).errors).toEqual([]);
     expect(await checked(root)).toEqual({ validate: 0, err: [], refusal: undefined });
   });
@@ -313,8 +324,8 @@ describe("initCommand", () => {
     expect(existsSync(join(s.repoRoot, ".sous", "sous.yaml"))).toBe(true);
 
     const fresh = await setup();
-    expect(await initCommand([], { ...fresh.deps, defaultStarter: join(fresh.repoRoot, "nowhere") })).toBe(2);
-    expect(fresh.err[0]).toMatch(/sous init: no starter at .*nowhere; pass --starter <dir>/);
+    expect(await initCommand([], { ...fresh.deps, starters: join(fresh.repoRoot, "nowhere") })).toBe(2);
+    expect(fresh.err[0]).toMatch(/sous init: no starter at .*nowhere\/default; pass --starter <name\|dir>/);
   });
 
   it("writes engine: as a caret on the exact version of the engine that ran it, whatever the starter's sous.yaml holds", async () => {
@@ -413,6 +424,71 @@ describe("initCommand", () => {
     expect(await initCommand(["--starter", bare], { ...failing.deps, exec })).toBe(1);
     expect(failing.err[0]).toMatch(/npm install failed in .*\.sous \(exit 1\); the project is in place.*\nnpm ERR! boom/);
     // The files are there, so the checklist still applies.
-    expect(failing.out.slice(-6)).toEqual(setupChecklist(".sous"));
+    expect(failing.out.slice(-4)).toEqual(setupChecklist(".sous", undefined, () => false));
+  });
+});
+
+describe("initCommand: --starter <name|dir>", () => {
+  /** A folder of bundled starters: `default` and `minimal`, each the test starter with a marker file; the default has the files its checklist names. */
+  const startersOf = async (): Promise<string> => {
+    const dir = await mkdtemp(join(tmpdir(), "sous-starters-"));
+    for (const name of ["default", "minimal"]) {
+      await cp(await starterOf(), join(dir, name), { recursive: true });
+      await writeFile(join(dir, name, "WHICH"), name, "utf8");
+    }
+    await mkdir(join(dir, "default", "prompts"), { recursive: true });
+    await writeFile(join(dir, "default", "prompts", "plan.md"), "# plan\n", "utf8");
+    await mkdir(join(dir, "default", "steps", "verify"), { recursive: true });
+    await writeFile(join(dir, "default", "steps", "verify", "eval.ts"), "export const CHECKS = [];\n", "utf8");
+    return dir;
+  };
+
+  it("copies the bundled default without the flag, and the bundled starter a bare name names", async () => {
+    const starters = await startersOf();
+    const plain = await setup();
+    expect(await initCommand(["--no-install"], { ...plain.deps, starters })).toBe(0);
+    expect(await readFile(join(plain.repoRoot, ".sous", "WHICH"), "utf8")).toBe("default");
+
+    for (const name of ["default", "minimal"]) {
+      const s = await setup();
+      expect(await initCommand(["--no-install", "--starter", name], { ...s.deps, starters })).toBe(0);
+      expect(await readFile(join(s.repoRoot, ".sous", "WHICH"), "utf8")).toBe(name);
+      expect(s.out).toContain(`init: copied ${join(starters, name)} to ${join(s.repoRoot, ".sous")}`);
+    }
+  });
+
+  it("copies a folder given as a path, relative ones included", async () => {
+    const starters = await startersOf();
+    const own = await starterOf();
+    await writeFile(join(own, "WHICH"), "own", "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", own], { ...s.deps, starters })).toBe(0);
+    expect(await readFile(join(s.repoRoot, ".sous", "WHICH"), "utf8")).toBe("own");
+
+    const t = await setup();
+    expect(await initCommand(["--no-install", "--starter", `./${relative(process.cwd(), own)}`], { ...t.deps, starters })).toBe(0);
+    expect(await readFile(join(t.repoRoot, ".sous", "WHICH"), "utf8")).toBe("own");
+  });
+
+  it("refuses a bare name that is no bundled starter, naming the bundled ones, and writes nothing", async () => {
+    const starters = await startersOf();
+    const s = await setup();
+    expect(await initCommand(["--starter", "minimall"], { ...s.deps, starters })).toBe(2);
+    expect(s.err).toEqual(["sous init: no bundled starter minimall; pick one of default, minimal, or pass a folder as --starter <dir>"]);
+    expect(existsSync(join(s.repoRoot, ".sous"))).toBe(false);
+    expect(s.calls).toEqual([]);
+  });
+
+  it("prints the checklist without the items whose files the copied starter lacks", async () => {
+    const starters = await startersOf();
+    const full = await setup();
+    expect(await initCommand([], { ...full.deps, starters })).toBe(0);
+    expect(full.out.slice(-6)).toEqual(setupChecklist(".sous"));
+
+    const s = await setup();
+    expect(await initCommand(["--starter", "minimal"], { ...s.deps, starters })).toBe(0);
+    const absent = (file: string): boolean => !existsSync(join(s.repoRoot, ".sous", file));
+    expect(absent("prompts/plan.md") && absent("steps/verify/eval.ts")).toBe(true);
+    expect(s.out.slice(-4)).toEqual(setupChecklist(".sous", undefined, () => false));
   });
 });

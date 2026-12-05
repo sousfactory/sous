@@ -1,0 +1,20 @@
+# sous project settings. Every value here is the core default, written out
+# so the choices are visible. Models, iteration caps and commands are not settings:
+# they live in <flowsDir>/*.yaml and <stepsDir>/*/step.yaml.
+#
+# Every *Dir is relative to this folder (.sous/).
+#
+# sous init appends the tracker: block below the settings (type, repo or dir,
+# shared, labels), with repo read from the checkout's origin; it has no defaults.
+
+baseBranch: main                                  # runs fork from it; a merge step would squash onto it
+branch: feature/${{ issue.id }}-${{ slug }}       # run branch; slug = first four words of the issue title
+lifecycle: core                                   # the run claims, blocks and closes its issue; steps: the core only reads the tracker
+uiPort: 4680                                      # sous ui listens on 127.0.0.1:<uiPort>; give each project on one machine its own
+
+specsDir: ../specs                                # <specsDir>/<issue>-<slug>/spec.md, read as ctx.spec when a step asks for it
+flowsDir: flows                                   # <flowsDir>/<name>.yaml, the flows `sous run` starts
+stepsDir: steps                                   # <stepsDir>/<name>/step.yaml; `uses: <name>` in a flow
+skillsDir: skills                                 # vendored skills; init installs the ones <skillsDir>/INSTALL lists
+logsDir: logs                                     # gitignored; one agent log per step iteration under <logsDir>/<issue>/
+runsDir: runs                                     # gitignored; session.json and events.jsonl under <runsDir>/<issue>/

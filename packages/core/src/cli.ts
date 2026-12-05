@@ -11,8 +11,10 @@ import { PROJECT_DIR, projectRoot } from "./root.js";
 export { PROJECT_DIR, projectRoot, repoRootOf } from "./root.js";
 
 const USAGE = `usage:
-  sous init [--starter <dir>] [--force] [--no-install] [<path>]
-                                        copy a starter into .sous/ of this repository or <path>, install it, add the /sous-plan and /sous-run skills;
+  sous init [--starter <name|dir>] [--force] [--no-install] [<path>]
+                                        copy a starter into .sous/ of this repository or <path>, install it, add the skills its skills/INSTALL lists;
+                                        --starter: a bundled starter, default (the delivery flows, /sous-plan) or minimal (the bench flow
+                                        and /sous-run, to write your own), or a folder; default without it;
                                         --no-install: definitions only, no wrapper, no npm install, for a home repository's engine
   sous run <issue | name#issue> [--flow <name>] [--restart]
                                         validate, then start or resume a run; the flow from the issue's labels unless named;

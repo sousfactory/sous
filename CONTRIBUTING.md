@@ -6,14 +6,14 @@ Node 22 or newer. The repository is an npm workspace:
 
 - `packages/core`: the engine, published as `sous-factory` (CLI, executor, trackers, `sous-factory/testing`).
 - `packages/ui`: the run viewer, private; its build is bundled into the core package.
-- `starters/default`: what `sous init` copies into a project; not a workspace, it depends on the published package.
+- `starters/default` and `starters/minimal`: the starters `sous init` copies into a project; not workspaces, they depend on the published package.
 
 ```
 npm install
 npm run build        # core to dist/, the UI client and server, then the bundle (starter + UI into packages/core)
 npm run typecheck    # core and UI
 npm test             # core and UI tests, from source
-npm run starter:install && npm run starter:test   # the starter against the core just built
+npm run starter:install && npm run starter:test   # both starters against the core just built
 ```
 
 All five pass before a commit. CI runs the same sequence.
@@ -21,7 +21,7 @@ All five pass before a commit. CI runs the same sequence.
 ## Verification is unit tests
 
 Every change comes with the test that would have caught its absence, next to
-the code it exercises (`packages/*/test`, `starters/default/test`). The starter
+the code it exercises (`packages/*/test`, `starters/*/test`). Each starter
 is tested as a project: `starter:install` links the built core into it, then
 its own `typecheck` and `vitest` run, so a change in the core that breaks a
 step shows up there. Steps are tested through the fakes in

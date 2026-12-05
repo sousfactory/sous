@@ -129,8 +129,9 @@ npx sous init
 
 `sous init`:
 
-1. copies the starter bundled with the package into `.sous/` (refuses a
-   non-empty `.sous/` unless `--force`);
+1. copies a starter bundled with the package into `.sous/`, the default
+   unless `--starter` names another (refuses a non-empty `.sous/` unless
+   `--force`);
 2. writes `.sous/.gitignore` with `logs/`, `runs/`, `locks/`, `worktrees/` and `node_modules/`,
    and `engine: ^<version>` of the engine that ran it into `.sous/sous.yaml`;
 3. installs the skills `.sous/skills/INSTALL` lists (one `<name>` or
@@ -143,11 +144,23 @@ npx sous init
    a run can call it. A starter without `skills/INSTALL` installs no skill;
    an entry naming no folder of `skills/`, or a skill folder the repository
    already has, stops init before it writes anything (`--force` replaces
-   such a folder whole). `/sous-plan` and `sous-run` are among the listed skills;
+   such a folder whole). `/sous-plan` and `sous-run` are among the default
+   starter's listed skills;
 4. runs `npm install` in `.sous/`;
-5. prints the checklist.
+5. prints the checklist, without the items whose files the starter does
+   not have.
 
-`--starter <dir>` copies another folder instead of the bundled starter.
+Two starters are bundled; `--starter <name>` picks one:
+
+| Starter | Holds | Pick it when |
+| --- | --- | --- |
+| `default` (no `--starter`) | the `task`, `feature` and `bench` flows, eleven steps, the plan prompt, templates, the vendored skills, `/sous-plan` and `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
+| `minimal` | the `bench` flow with its module step `hello-world` and agent step `tell-a-joke`, `sous-run`, the tracker sheets, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
+
+`--starter <dir>` copies any other folder instead. A value with no `/`
+that does not start with `.` is a bundled starter's name, and an unknown
+one is refused with the names of the bundled ones; reach a folder in the
+current directory as `./<dir>`.
 `--no-install` stops after step 3: no `sous` wrapper, no `npm install`, a
 definitions-only `.sous/` for a home repository's engine to run. A path
 argument (`sous init --no-install ../api`) initialises that repository
@@ -273,12 +286,14 @@ it:
   step before it at the one after.
 - Write your own flows from your own steps. A flow needs an `entry` and
   steps that route to `done`; `init` and `merge` are starter steps, not
-  engine features.
+  engine features. To begin there rather than delete your way to it,
+  `sous init --starter minimal` copies `starters/minimal`: the `bench`
+  flow, its two steps, `sous-run` and the tests, nothing of the plan phase.
 
 **Upgrading the engine** is `npm update sous-factory` in `.sous/`. Your
 `.sous/` files are not touched; a new starter version changes nothing in
-a project that already has one. Diff `node_modules/sous-factory/starter/`
-against your `.sous/` when you want to pick up starter changes.
+a project that already has one. Diff `node_modules/sous-factory/starter/<name>/`
+(`default` or `minimal`) against your `.sous/` when you want to pick up starter changes.
 
 ## 3. Your first run
 
@@ -967,7 +982,7 @@ changes nothing). Everything else on the tracker, such as the
 ## 12. CLI
 
 ```
-sous init [--starter <dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, install the skills skills/INSTALL lists, print the checklist; --no-install: definitions only
+sous init [--starter <name|dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, install the skills skills/INSTALL lists, print the checklist; --starter: default (bundled, without the flag), minimal (bundled) or a folder; --no-install: definitions only
 sous run <issue | name#issue> [--flow <name>] [--restart]  # validate, then start or continue; <issue> is the tracker's id (96, #96, a bead id), passed on as typed but for one leading #; name#issue, in a home repository (repos:) only: that entry's tracker alone
 sous status [<issue>] [--json]        # the factory overview, or one issue's session facts and timeline; --json: the same as one JSON document
 sous graph <flow>                     # Mermaid diagram from the YAML

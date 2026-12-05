@@ -23,6 +23,7 @@ reference like `planning#10` is one of them.
 | `packages/core` | The engine, published as `sous-factory`: CLI (`src/cli.ts`, `src/commands/`), YAML loading (`src/config/`), the executor and `ctx` (`src/exec/`), the ports (`src/ports/`) and their adapters (`src/adapters/`: git, GitHub, beads, local issues, host exec, the sandbox and the agent providers under `agents/`), the run record (`src/session/`). Tests in `test/`, fakes in `test/fakes/` published as `sous-factory/testing`. |
 | `packages/ui` | The run viewer: a Vite app in `src/`, its server in `server/`, bundled into the core package at build. |
 | `starters/default` | What `sous init` copies into a project: flows, steps, prompts, templates, trackers, vendored skills, and the project's own tests. Not a workspace; it depends on the published package. |
+| `starters/minimal` | What `sous init --starter minimal` copies: the bench flow, its two steps, `sous-run`, the tracker sheets and the tests; the start for writing your own flows. |
 | `skills/` | `sous-setup` and `sous-migrate`, Claude Code skills for adopting sous in a repository. |
 | `docs/` | The manual and the plan-phase diagram. |
 
