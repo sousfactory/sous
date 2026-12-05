@@ -63,7 +63,8 @@ Thirteen steps, each with its own `README.md`:
 | `merge` | module | Squashes the branch onto the base branch, cleans up, labels and comments. |
 | `hello-world`, `tell-a-joke` | module, prompt | The bench. |
 
-Plus `skills/` (the vendored skills, `sous-plan` and `sous-run`, see
+Plus `skills/` (the vendored skills and `sous-plan`; `INSTALL` also lists
+`sous-run`, which the engine package ships; see
 `skills/VENDORED.md`), `prompts/plan.md` (what `/sous-plan` follows),
 `sous.yaml` (settings) and `test/` (the flows and steps walked through the
 engine over fakes: `npx vitest run`).
@@ -108,8 +109,9 @@ and `/sous-setup` in Claude Code. Four things are the project's to set:
    create the `type:task`, `type:bug` and `type:feature` labels (bd derives
    them from the bead type).
 4. `prompts/plan.md`: follow its `ADAPT` notes. It speaks to the tracker
-   through `trackers/<tracker>.md` (`github`, `beads`, `local`); a tracker
-   module of your own needs a sheet beside it. The spec and the issue
+   through `sous issue`, the engine's commands for the configured tracker,
+   so it plans the same on `github`, `beads`, `local` and a module of your
+   own. The spec and the issue
    bodies it writes are the files under `templates/`, which the steps and
    the tests read too.
 

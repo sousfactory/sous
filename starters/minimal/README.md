@@ -13,8 +13,7 @@ default starter instead (`sous init`).
 | `flows/bench.yaml` | `hello-world` → `tell-a-joke` → `done`, with `lifecycle: steps`: any issue id works, nothing is committed, the issue stays untouched. |
 | `steps/hello-world/` | A module step: `step.yaml` and `run.ts`. |
 | `steps/tell-a-joke/` | An agent step: `step.yaml`, `prompt.md` and an `eval.ts` that checks the answer. |
-| `skills/sous-run` | The skill that controls and watches runs from a Claude Code session; `skills/INSTALL` lists it for init. |
-| `trackers/*.md` | How `sous-run` reads an issue and marks it ready, per tracker. |
+| `skills/INSTALL` | Lists `sous-run`, the skill that controls and watches runs from a Claude Code session and reaches the tracker through `sous issue`; init installs the engine package's copy. |
 | `sous.yaml` | The settings; init adds `engine:` and the `tracker:` block. |
 | `test/` | The steps and the flow walked through the engine over fakes: `npx vitest run`. |
 

@@ -1,4 +1,4 @@
-<!-- TEMPLATE: the /sous-plan skill starts this prompt. It came with the starter and speaks to the tracker only through the verbs defined in `.sous/trackers/<type>.md` (github, beads, local). Review every ADAPT note against your steps and repository, then delete the notes. -->
+<!-- TEMPLATE: the /sous-plan skill starts this prompt. It came with the starter and speaks to the tracker only through `sous issue`, the engine's commands for the configured tracker (github, beads, local or a module). Review every ADAPT note against your steps and repository, then delete the notes. -->
 # sous plan: from an idea to a spec and runnable issues
 
 You are running the plan phase of `sous` (the factory: https://github.com/sousfactory/sous/blob/main/docs/manual.md;
@@ -18,18 +18,56 @@ sous repository draws the same sequence as one diagram.
 - `ISSUE`: an optional issue id, passed as the skill argument (`/sous-plan
   123`, `/sous-plan #123`, `/sous-plan bd-a3f8`); a leading `#` is not part
   of the id.
-- **The tracker sheet.** Read `tracker.type` from the `tracker:` block of
-  `.sous/sous.yaml`. The sheet is `.sous/trackers/<type>.md`, named by
-  that type (`github.md`, `beads.md`, `local.md`; for a module such as
-  `trackers/jira.ts`, the `.md` beside it). Every tracker
-  verb below is written in bold, **like this**, and the sheet defines it as
-  a command or a file edit. Use the sheet's commands and nothing else to
-  talk to the tracker. The sheet also defines `REF`, how the issue is
-  written in text (`#42`, `bd-a3f8`), the **kind** (feature, task or bug,
-  and where it is stored), the **state labels** the run phase sets, and
-  the **child shape** the run phase parses. Where a vendored skill says to
+- **The tracker.** Talk to it only through `sous issue`, the engine's
+  commands for the tracker the `tracker:` block of `.sous/sous.yaml`
+  configures, the same on every tracker: run them as
+  `.sous/sous issue <verb> …` from the checkout. A body always comes from
+  a file: write it to a file and pass its absolute path to `--body-file`
+  (the wrapper runs from `.sous/`), or pass `--body-file -` and the body
+  on stdin. Every tracker verb below is written in bold, **like this**,
+  and is defined here, once:
+  - **Read the issue:** `sous issue view <issue>`: the ref, title, state,
+    kind, labels, parent, children (ref, title, state), open blockers,
+    comments and body; `--json` prints the same as one object.
+  - **Parent of the issue:** the `parent` that `sous issue view` prints;
+    `none` means it has none.
+  - **List the children:** the `children` that `sous issue view` prints,
+    then **read the issue** for each body. This is the order the run
+    phase picks work in: the first open child whose blockers are all
+    closed.
+  - **Create the issue:** `sous issue create --title "<title>" --kind
+    <kind> --body-file <file>`; it prints the new ref, and on a shared
+    tracker the issue already carries `repo:<name>`.
+  - **Set the kind:** `sous issue edit <issue> --kind <kind>`.
+  - **Update the body:** `sous issue edit <issue> --body-file <file>`,
+    which replaces the whole body and leaves the kind and the blockers.
+  - **Create a child:** `sous issue child <ISSUE> --title "<slice title>"
+    --body-file <file>`, with one `--blocked-by <issue>` per blocker; it
+    creates a task linked under the parent the way the tracker links
+    children, records each blocker the way the tracker records blockers,
+    copies the parent's `repo:*` label and prints the child's ref.
+  - **Add a blocker:** `--blocked-by <issue>` when you **create a child**;
+    on an existing child `sous issue edit <child> --blocked-by <issue>`,
+    once per blocker, with the blockers it already has: the flags replace
+    the whole list.
+  - **Set the acceptance criteria:** replace the `## Acceptance criteria`
+    section of the body and **update the body**.
+  - **Set the repo label:** `sous issue label <issue> --add repo:<name>`,
+    with one `--remove repo:<other>` per other `repo:*` label the issue
+    carries; a missing label is created.
+  - **Set ready:** `sous issue ready <ISSUE>`, which sets
+    `<labels>:ready` and creates the label where the tracker needs it.
+
+  `REF` is the issue as `sous issue view` writes its ref (`#42`,
+  `bd-a3f8`). The **kind** is feature, task or bug, the `kind` that
+  `sous issue view` prints; the engine stores it the way the tracker
+  does. The **state labels** are `<labels>:running` and
+  `<labels>:blocked`, which the run phase sets where the tracker carries
+  them; step 3 reads the run record beside them. The **child shape** is
+  `.sous/templates/child.md`: the parent and the blockers are tracker
+  data, never body sections. Where a vendored skill says to
   run `/setup-matt-pocock-skills` or to read `docs/agents/issue-tracker.md`,
-  the sheet is that configuration; where it says to publish to the issue
+  this list is that configuration; where it says to publish to the issue
   tracker or to apply a `ready-for-agent` label, this prompt says what to
   publish instead.
 - **Settings** from `.sous/sous.yaml`: `baseBranch` (the base, `main`
@@ -60,8 +98,8 @@ sous repository draws the same sequence as one diagram.
   issue's existing `repo:*` label points at, else the one whose code the
   problem is about). `<name>` is that entry's name. From then on work as
   if `/sous-plan` had been invoked in that checkout (`cd <path>`): every
-  setting above, the tracker sheet and the templates come from that
-  checkout's `.sous/sous.yaml` and `.sous/`, the preconditions are checked
+  setting above, the tracker `.sous/sous issue` speaks to and the
+  templates come from that checkout's `.sous/sous.yaml` and `.sous/`, the preconditions are checked
   there, and the spec is written and committed there. The home repository
   supplies only the list. Nothing is written in the home repository.
 - **No `ISSUE`:** there is no issue yet. Ask the human for a one-line title
@@ -94,7 +132,14 @@ Stop with a clear message if one fails:
 ## 3. Run state and target
 
 The run phase marks an issue it works on with the **state labels**
-`<labels>:running` and `<labels>:blocked`. The labels and the
+`<labels>:running` and `<labels>:blocked`, and records every run it
+starts here in its run record. Not every tracker carries both labels (bd
+marks a running bead by claiming it, with no label), so read both: the
+labels from **read the issue**, and the run record from
+`.sous/sous status --json`, the `runs` of its entry: a row for `ISSUE`
+with `state` `running` counts as `<labels>:running`, and one with
+`blocked` as `<labels>:blocked`. A run on another machine shows only
+through the labels. The state and the
 local worktree decide where this session writes:
 
 - **`<labels>:running`:** stop. A run is in progress; nothing may be
@@ -154,7 +199,8 @@ Look for an existing spec in the target: `ls -d specs/<ISSUE>-*/ 2>/dev/null`.
   glossary (`GLOSSARY.md`, or `GLOSSARY-MAP.md` and the files it lists)
   that the domain-modeling skill maintains. Never
   create branches, never touch `.sous/worktrees/` beyond the target worktree,
-  never run `./sous`.
+  never run any other `sous` command than `sous issue` and `sous status
+  --json` (no `./sous run`, no `./sous watch`).
 - **An older glossary.** Earlier versions of the domain-modeling skill
   kept the glossary in `CONTEXT.md` (and `CONTEXT-MAP.md`). Where
   `GLOSSARY.md` (`GLOSSARY-MAP.md`) is missing and the old file exists,
@@ -235,11 +281,10 @@ quizzing; what gets published is defined here.
 1. **Reconcile the existing children.** **List the children** of the issue
    and read each one. A closed child, or one carrying a state label, is
    left as it is. For every other child whose body is not in the **child
-   shape** (`.sous/templates/child.md`, with the parent and the blockers
-   expressed as the sheet says): show the human the rewrite first, then
+   shape** (`.sous/templates/child.md`): show the human the rewrite first, then
    **update the body**: the author's text goes under `## What to build` unchanged,
    the acceptance criteria are derived from it, and the blockers it names
-   become edges. **Set the kind** to task where it is missing. A child that
+   become edges through **add a blocker**. **Set the kind** to task where it is missing. A child that
    is already in shape is left as it is.
 2. **Draft** tracer-bullet vertical slices from the spec for what the kept
    children do not cover: each a narrow but complete path through every
@@ -251,19 +296,19 @@ quizzing; what gets published is defined here.
 3. **Quiz the human** on granularity and edges as the skill describes, and
    iterate until they approve the breakdown. Nothing is published before that.
 4. **Publish**, blockers first so every edge can reference a real id, one
-   child per slice: **create a child** of the issue with the kind task, the
+   child per slice: **create a child** of the issue, the
    body in the **child shape**, and **add a blocker** for each edge. The
    run phase picks the first open child whose blockers are all closed, in
-   the order the sheet describes, so publishing in dependency order also
-   gives a sensible default order.
+   the order **list the children** gives, so publishing in dependency order
+   also gives a sensible default order.
 
 On a shared tracker a feature's children carry the parent's `repo:<name>`
-label: the feature runs as one flow in one checkout, so it never has children in different
+label (**create a child** copies it): the feature runs as one flow in one checkout, so it never has children in different
 repositories. If the slices belong in different repositories, stop: that
 is cross-repository work, an epic whose children are features or tasks
 each planned on its own, and this procedure does not plan an epic.
 
-<!-- ADAPT: The body sections your steps parse (here `## What to build` and `## Acceptance criteria`, which implement and review receive as one body) are `.sous/templates/child.md`; the tracker sheet says how the parent and the blockers are expressed. -->
+<!-- ADAPT: The body sections your steps read (here `## What to build` and `## Acceptance criteria`, which implement and review receive as one body) are `.sous/templates/child.md`; the parent and the blockers are tracker data, given to `sous issue child`. -->
 The acceptance criteria of a slice are the implement agent's definition of done
 and the slice reviewer's yardstick; the slice body is passed to both verbatim.
 Write criteria that can be checked from outside: behaviour, not implementation.
@@ -340,11 +385,13 @@ No push: the amendment reaches the base with the run's merge and dies with
 a `--restart`. Add only the paths named above; the worktree may hold the
 run's uncommitted work.
 
-On a shared tracker, still after GO, **set the repo label** on the issue
-and, for a feature, on every child: exactly one `repo:<name>` label each, creating
-the label in the tracker when it is missing, removing any other `repo:*`
-label. With nothing to commit, set it where it is missing all the same,
-announced like any other issue edit. On an unshared tracker set none.
+On a shared tracker, still after GO, **set the repo label** where
+`sous issue` has not: `create` and `child` already set it on the issues
+they made, so this is an existing issue, or an existing child, that lacks
+it or carries another. Each ends with exactly one `repo:<name>` label,
+removing any other `repo:*` label. With nothing to commit, set it
+where it is missing all the same, announced like any other issue edit. On
+an unshared tracker set none.
 
 Plain commit message, no `Co-Authored-By` and no other trailers. Never create
 a branch, never force-push. If the rebase conflicts, stop and show the human.
@@ -358,8 +405,7 @@ recommending yes.
 
 - **Yes:** **set ready** on `ISSUE`, the feature or the task or bug
   itself, and never on a feature's children: the feature flow picks the
-  children itself. Nothing else on the issue changes. The sheet says
-  where the label must be created first.
+  children itself. Nothing else on the issue changes.
 - **No:** set nothing.
 
 Ask nothing further on either answer; go to the sanity report.

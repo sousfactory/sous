@@ -94,14 +94,15 @@ Read the file, propose the edit, show the diff, write on a yes.
    the usual answer; the flows and the verify eval read it as
    `ctx.baseBranch`), the `branch` template, `lifecycle` (`core`: runs
    claim, block and close the issue; `steps`: the project's steps do).
-   Keep the other defaults unless asked. The plan prompt speaks to the
-   tracker through `.sous/trackers/<type>.md`; the starter ships
-   `github.md`, `beads.md` and `local.md`.
-   - `github`, `beads`, `local`: nothing to do; delete the two sheets the
-     project does not use if the human wants a lean folder.
-   - a module (`trackers/<name>.ts`): copy the closest shipped sheet to
-     `.sous/trackers/<name>.md` and replace its commands with the module's;
-     every verb under `## Verbs` must stay defined.
+   Keep the other defaults unless asked. The plan prompt and the
+   `sous-run` skill speak to the tracker through `sous issue`, which runs
+   against this block, so the tracker needs nothing besides it:
+   - `github`, `beads`, `local`: nothing to do.
+   - a module (`trackers/<name>.ts`): it implements every method of the
+     tracker port, the authoring verbs `sous issue` runs included; the
+     manual's how-to 18, "Write an adapter"
+     (<https://github.com/sousfactory/sous/blob/main/docs/manual.md#18-write-an-adapter>),
+     lists them, and `sous validate` names any it lacks.
 3. `.sous/flows/*.yaml`: every `agent:` model (ask which Claude or Codex
    model to use; one answer for all is fine) and `allowedLabels`. The
    labels are what the tracker reports for an issue:

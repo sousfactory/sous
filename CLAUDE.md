@@ -20,12 +20,23 @@ reference like `planning#10` is one of them.
 
 | Folder | What it is |
 | --- | --- |
-| `packages/core` | The engine, published as `sous-factory`: CLI (`src/cli.ts`, `src/commands/`), YAML loading (`src/config/`), the executor and `ctx` (`src/exec/`), the ports (`src/ports/`) and their adapters (`src/adapters/`: git, GitHub, beads, local issues, host exec, the sandbox and the agent providers under `agents/`), the run record (`src/session/`). Tests in `test/`, fakes in `test/fakes/` published as `sous-factory/testing`. |
+| `packages/core` | The engine, published as `sous-factory`: CLI (`src/cli.ts`, `src/commands/`), YAML loading (`src/config/`), the executor and `ctx` (`src/exec/`), the ports (`src/ports/`) and their adapters (`src/adapters/`: git, GitHub, beads, local issues, host exec, the sandbox and the agent providers under `agents/`), the run record (`src/session/`). The `sous-run` skill in `skills/`, which `sous init` installs for a starter's INSTALL entry. Tests in `test/`, fakes in `test/fakes/` published as `sous-factory/testing`. |
 | `packages/ui` | The run viewer: a Vite app in `src/`, its server in `server/`, bundled into the core package at build. |
-| `starters/default` | What `sous init` copies into a project: flows, steps, prompts, templates, trackers, vendored skills, and the project's own tests. Not a workspace; it depends on the published package. |
-| `starters/minimal` | What `sous init --starter minimal` copies: the bench flow, its two steps, `sous-run`, the tracker sheets and the tests; the start for writing your own flows. |
+| `starters/default` | What `sous init` copies into a project: flows, steps, prompts, templates, vendored skills, and the project's own tests. Not a workspace; it depends on the published package. |
+| `starters/minimal` | What `sous init --starter minimal` copies: the bench flow, its two steps, the INSTALL list and the tests; the start for writing your own flows. |
 | `skills/` | `sous-setup` and `sous-migrate`, Claude Code skills for adopting sous in a repository. |
 | `docs/` | The manual and the plan-phase diagram. |
+
+The engine is what a second starter with a different philosophy would not
+need to change; a starter is one opinion about planning and delivery. The
+engine holds the CLI, the ports and their adapters, the executor and `ctx`,
+the run record, the skill installer, and a skill that uses only engine
+surface (`sous-run`); a starter holds the flows, steps, prompts, templates,
+verify checks, the vendored skills and `sous-plan` with its plan procedure.
+Two consequences: a session reaches the tracker through `sous issue`, never
+through a sheet; a convention a starter's templates define (a body section
+such as `## Acceptance criteria`) is read on the starter's side, never
+hard-wired in `packages/core`.
 
 The engine never imports a project: it loads steps, flows and the tracker
 from `.sous/` at run time. The public surface is `sous-factory`,

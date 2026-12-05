@@ -57,7 +57,9 @@ describe("beads adapter", () => {
       body: "What to do.\n\n## Design\n\nHow.\n\n## Acceptance Criteria\n\n- it works",
       labels: ["type:bug", `bead:${A}`],
       state: "open",
+      kind: "bug",
     });
+    expect((await bdOf({ [B]: bead(B, { issue_type: "epic" }) }).beads.getIssue(B)).kind).toBe("feature");
   });
 
   it("keeps bd's own labels and adds the flows' type label and the bead id", () => {
@@ -146,10 +148,91 @@ describe("beads adapter", () => {
     expect(await beads.blockers(epic)).toEqual([]);
   });
 
-  it("refuses a blocker in another repository named under Blocked by, naming the reference", async () => {
+  it("reads no blocker from a description's Blocked by section, and refuses an issue in another repository, naming the reference", async () => {
     const { beads } = bdOf({ [A]: bead(A, { description: "Do it.\n\n## Blocked by\n- acme/api#4\n" }) });
-    await expect(beads.blockers(A)).rejects.toThrow(/acme\/api#4/);
+    expect(await beads.blockers(A)).toEqual([]);
     await expect(beads.isClosed("acme/api#4")).rejects.toThrow(/acme\/api#4/);
+  });
+
+  it("reads the comments it wrote back from the run folder, oldest first, as time and body", async () => {
+    const { beads, calls } = bdOf({ [A]: bead(A) });
+    expect(await beads.comments(A)).toEqual([]);
+    await beads.comment(A, "Blocked in `fix`.\n\n## Why\nIt broke.");
+    await beads.comment(A, "Merged.");
+    expect(await beads.comments(A)).toEqual([
+      { at: "2026-10-08T12:00:00.000Z", body: "Blocked in `fix`.\n\n## Why\nIt broke." },
+      { at: "2026-10-08T12:00:00.000Z", body: "Merged." },
+    ]);
+    expect(calls).toEqual([]);
+  });
+
+  it("creates a bead of the kind's issue type, a feature as an epic, and returns bd's id", async () => {
+    const { beads, calls } = bdOf({}, (args) => (args[0] === "create" ? ok(JSON.stringify({ id: "proj-n.1", issue_type: args[4] })) : undefined));
+    expect(await beads.create({ title: "Draw the line", body: "## What\n\nIt.", kind: "feature" })).toBe("proj-n.1");
+    expect(calls).toEqual([["create", "--title", "Draw the line", "--type", "epic", "--description", "## What\n\nIt.", "--json"]]);
+    await beads.create({ title: "Fix it", body: "", kind: "bug" });
+    await beads.create({ title: "Do it", body: "", kind: "task" });
+    expect(calls.slice(1).map((c) => c[4])).toEqual(["bug", "task"]);
+  });
+
+  it("creates a child as a task under the parent, without the parent's labels, then a blocks dependency per blocker", async () => {
+    const { beads, calls } = bdOf({}, (args) => (args[0] === "create" ? ok(JSON.stringify({ id: "proj-e.1.4" })) : args[0] === "dep" ? ok("") : undefined));
+    expect(await beads.createChild("proj-e.1", { title: "Slice", body: "## What to build\n\nA.", blockedBy: [A, B] })).toBe("proj-e.1.4");
+    expect(calls).toEqual([
+      ["create", "--title", "Slice", "--type", "task", "--parent", "proj-e.1", "--no-inherit-labels", "--description", "## What to build\n\nA.", "--json"],
+      ["dep", "add", "proj-e.1.4", A],
+      ["dep", "add", "proj-e.1.4", B],
+    ]);
+  });
+
+  it("changes the issue type for the kind, which getIssue reads back as the type label", async () => {
+    const { beads, calls } = bdOf({ [A]: bead(A, { issue_type: "feature" }) }, (args) => (args[0] === "update" ? ok("") : undefined));
+    await beads.setKind(A, "feature");
+    await beads.setKind(A, "task");
+    expect(calls).toEqual([
+      ["update", A, "--type", "epic"],
+      ["update", A, "--type", "task"],
+    ]);
+    expect((await beads.getIssue(A)).labels).toContain("type:feature");
+  });
+
+  it("writes the body as the description and clears the other text fields, so getIssue reads back the same text", async () => {
+    const stored: Record<string, ReturnType<typeof bead>> = { [A]: bead(A) };
+    const { beads, calls } = bdOf(stored, (args) => {
+      if (args[0] !== "update") return undefined;
+      stored[A] = bead(A, { description: args[3], design: args[5], acceptance_criteria: args[7], notes: args[9] });
+      return ok("");
+    });
+    const body = "## What to build\n\nA.\n\n## Acceptance criteria\n\n- [ ] it works";
+    await beads.setBody(A, body);
+    expect(calls).toEqual([["update", A, "--description", body, "--design", "", "--acceptance", "", "--notes", ""]]);
+    expect((await beads.getIssue(A)).body).toBe(body);
+  });
+
+  it("adds and removes bd labels, leaving a label already there, or not there, alone", async () => {
+    const { beads, calls } = bdOf({ [A]: bead(A, { labels: ["repo:api"] }) }, (args) => (args[0] === "update" ? ok("") : undefined));
+    await beads.addLabel(A, "repo:web");
+    await beads.addLabel(A, "repo:api");
+    await beads.removeLabel(A, "repo:api");
+    await beads.removeLabel(A, "repo:web");
+    expect(calls.filter((c) => c[0] === "update")).toEqual([
+      ["update", A, "--add-label", "repo:web"],
+      ["update", A, "--remove-label", "repo:api"],
+    ]);
+  });
+
+  it("makes the blocks dependencies equal to the given ids, open or closed, leaving the parent link alone", async () => {
+    const deps = [
+      { id: "proj-e.1", dependency_type: "parent-child", status: "open" },
+      { id: A, dependency_type: "blocks", status: "closed" },
+      { id: B, dependency_type: "blocks", status: "open" },
+    ];
+    const { beads, calls } = bdOf({ "proj-e.1.3": bead("proj-e.1.3", { dependencies: deps }) }, (args) => (args[0] === "dep" ? ok("") : undefined));
+    await beads.setBlockers("proj-e.1.3", [A, "proj-c.3"]);
+    expect(calls.filter((c) => c[0] === "dep")).toEqual([
+      ["dep", "remove", "proj-e.1.3", B],
+      ["dep", "add", "proj-e.1.3", "proj-c.3"],
+    ]);
   });
 
   it("refuses an id bd does not know", async () => {

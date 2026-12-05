@@ -57,14 +57,14 @@ describe("createLifecycle", () => {
 
     await lifecycle.block(blocked(), WT);
     expect(tracker.issues.get("1")?.labels).toEqual(["type:task", "sous:blocked"]);
-    expect(tracker.comments).toEqual([{ issue: "1", body: expect.stringContaining("Blocked in `fix`") }]);
+    expect(tracker.posted).toEqual([{ issue: "1", body: expect.stringContaining("Blocked in `fix`") }]);
 
     await lifecycle.claim("feature/1-test");
     expect(tracker.issues.get("1")?.labels).toEqual(["type:task", "sous:running"]);
 
     await lifecycle.close();
     expect(tracker.issues.get("1")?.state).toBe("closed");
-    expect(tracker.comments).toHaveLength(1);
+    expect(tracker.posted).toHaveLength(1);
   });
 
   it("steps: writes nothing at all", async () => {
@@ -73,7 +73,7 @@ describe("createLifecycle", () => {
     await lifecycle.block(blocked(), WT);
     await lifecycle.close();
     expect(tracker.claims).toEqual([]);
-    expect(tracker.comments).toEqual([]);
+    expect(tracker.posted).toEqual([]);
     expect(tracker.issues.get("1")).toMatchObject({ state: "open", labels: ["type:task"] });
   });
 });

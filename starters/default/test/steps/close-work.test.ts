@@ -29,7 +29,7 @@ describe("close-work", () => {
     const out = await closeWork(f.ctx, { commits: ["a", "b"] });
 
     expect(out).toEqual({ summary: "close-work: closed #14 with 2 commits", commits: [], output: { work: work14 } });
-    expect(f.tracker.comments).toEqual([{ issue: "14", body: `Landed on \`${BRANCH}\` for #1.\n\n- a\n- b` }]);
+    expect(f.tracker.posted).toEqual([{ issue: "14", body: `Landed on \`${BRANCH}\` for #1.\n\n- a\n- b` }]);
     expect(f.tracker.issues.get("14")?.state).toBe("closed");
     expect(f.done).toEqual([{ work: "14", commits: ["a", "b"] }]);
     expect(f.ctx.work).toEqual(work14);
@@ -39,21 +39,21 @@ describe("close-work", () => {
     const f = setup();
     await closeWork(f.ctx, { commits: '["c"]' });
     expect(f.done).toEqual([{ work: "14", commits: ["c"] }]);
-    expect(f.tracker.comments[0]?.body).toContain("- c");
+    expect(f.tracker.posted[0]?.body).toContain("- c");
   });
 
   it("is idempotent: a closed sub-issue gets no second comment and a done item is not marked again", async () => {
     const f = setup("closed", { "14": { state: "done", commits: ["a"] } });
     const out = await closeWork(f.ctx, { commits: ["a"] });
     expect(out.summary).toBe("close-work: #14 was already closed");
-    expect(f.tracker.comments).toEqual([]);
+    expect(f.tracker.posted).toEqual([]);
     expect(f.done).toEqual([]);
   });
 
   it("still marks the work done when the sub-issue was closed by hand", async () => {
     const f = setup("closed");
     await closeWork(f.ctx, { commits: [] });
-    expect(f.tracker.comments).toEqual([]);
+    expect(f.tracker.posted).toEqual([]);
     expect(f.done).toEqual([{ work: "14", commits: [] }]);
   });
 

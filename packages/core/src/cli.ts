@@ -3,7 +3,7 @@ import { basename, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { graphCommand } from "./commands/graph.js";
 import { initCommand } from "./commands/init.js";
-import { startRun, startWatch } from "./commands/start.js";
+import { startIssue, startRun, startWatch } from "./commands/start.js";
 import { statusCommand } from "./commands/status.js";
 import { validateCommand } from "./commands/validate.js";
 import { PROJECT_DIR, projectRoot } from "./root.js";
@@ -24,6 +24,17 @@ const USAGE = `usage:
   sous status [<issue>] [--json]        without an issue: the factory overview (entries, trackers, daemon, run viewer,
                                         the issues that need attention); with one: session facts and the timeline;
                                         --json: the same facts as one JSON document
+  sous issue <verb> ...                 the configured tracker, as a planning session or a skill uses it; <issue> as for run:
+    view <issue> [--json]               ref, title, state, kind, labels, parent, children, open blockers, comments, body
+    create --title <t> --kind feature|task|bug [--body-file <f>] [--repo <name>]
+                                        a new issue; prints its ref; --repo names the entry in a home repository
+    child <parent> --title <t> [--body-file <f>] [--blocked-by <issue>]...
+                                        a new task under <parent>, with its blockers; prints its ref
+    edit <issue> [--body-file <f>] [--kind <k>] [--blocked-by <issue>]...
+                                        replaces the body, the kind, the blockers: only what a flag names
+    label <issue> [--add <l>]... [--remove <l>]...
+    ready <issue>                       sets <labels>:ready, for sous watch to pick up
+                                        a body comes from --body-file <f>, or stdin with -
   sous graph <flow>                     the flow as Mermaid
   sous validate                         every flow, every step, sous.yaml
   sous ui [--port <n>]                  the runs as a live flow graph on 127.0.0.1`;
@@ -62,6 +73,7 @@ const commands = (root: string): Record<string, Command> => {
     run: (args) => startRun(args, { root, cliFile: CLI_FILE, ...io }),
     watch: (args) => startWatch(args, { root, cliFile: CLI_FILE, ...io }),
     status: (args) => statusCommand(args, { root, ...io }),
+    issue: (args) => startIssue(args, { root, ...io }),
     ui: (args) => uiCommand(args, root),
   };
 };

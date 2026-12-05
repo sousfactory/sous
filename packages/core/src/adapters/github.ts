@@ -3,7 +3,7 @@
  * are retried with a short backoff so a flaky connection does not fail a
  * long run; anything else throws with stderr.
  */
-import { byId, IssueNotFoundError, matchesList, parseBlockedBy, QUALIFIED_REF, stateLabels, swapStateLabel, type Tracker, type Issue } from "../ports/tracker.js";
+import { byId, IssueNotFoundError, KIND_LABEL, kindOfLabels, matchesList, QUALIFIED_REF, stateLabels, swapStateLabel, type Tracker, type Issue } from "../ports/tracker.js";
 import { exec as defaultExec, ExecError, must, type Exec } from "./exec.js";
 
 export type GitHubOptions = {
@@ -32,10 +32,13 @@ export const isTransient = (stderr: string): boolean => TRANSIENT.test(stderr);
 
 const ISSUE_FIELDS = "number,title,body,labels,state";
 
+/** One line per issue of a `dependencies/blocked_by` listing: its database id (what the write endpoints take), number, state and repository. */
+const DEPENDENCY_JQ = ".[] | {id, number, state, repository_url}";
+
+type RawDependency = { id: number; number: number; state: string; repository_url: string };
+
 /** What `gh issue view` prints for a number the repository has no issue or pull request under. */
 const NO_SUCH_ISSUE = /Could not resolve to an? (issue|pull ?request)/i;
-
-export { parseBlockedBy } from "../ports/tracker.js";
 
 export type LabelSpec = { color: string; description: string };
 
@@ -57,14 +60,19 @@ type RawIssue = {
 };
 
 /** GitHub ids are the issue numbers; `#96` is how GitHub itself links them. */
-export const toIssue = (raw: RawIssue): Issue => ({
-  id: String(raw.number),
-  ref: `#${raw.number}`,
-  title: raw.title,
-  body: raw.body ?? "",
-  state: raw.state?.toLowerCase() === "closed" ? "closed" : "open",
-  labels: (raw.labels ?? []).map((l) => l.name),
-});
+export const toIssue = (raw: RawIssue): Issue => {
+  const labels = (raw.labels ?? []).map((l) => l.name);
+  const kind = kindOfLabels(labels);
+  return {
+    id: String(raw.number),
+    ref: `#${raw.number}`,
+    title: raw.title,
+    body: raw.body ?? "",
+    state: raw.state?.toLowerCase() === "closed" ? "closed" : "open",
+    labels,
+    ...(kind !== undefined ? { kind } : {}),
+  };
+};
 
 export const createGitHubTracker = (options: GitHubOptions): Tracker => {
   const {
@@ -110,6 +118,24 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
     return toIssue(JSON.parse(must(result, what(addressed(args, false)))) as RawIssue);
   };
 
+  /** The `owner/name` a REST `repository_url` ends in. */
+  const repoOfUrl = (url: string): string => url.replace(/^.*\/repos\//, "");
+
+  /** `12` for an issue of `options.repo`, `owner/repo#12` for one elsewhere. */
+  const refOf = (dep: RawDependency): string => {
+    const repo = repoOfUrl(dep.repository_url);
+    return repo.toLowerCase() === options.repo.toLowerCase() ? String(dep.number) : `${repo}#${dep.number}`;
+  };
+
+  /** The native dependencies `id` is blocked by, open and closed. */
+  const dependencies = async (id: string): Promise<RawDependency[]> => {
+    const out = await gh(["api", "--paginate", `repos/{owner}/{repo}/issues/${numberOf(id)}/dependencies/blocked_by`, "--jq", DEPENDENCY_JQ]);
+    return out
+      .split("\n")
+      .filter((line) => line.trim() !== "")
+      .map((line) => JSON.parse(line) as RawDependency);
+  };
+
   /** An `owner/repo#n` blocker is asked of its own repository; anything else is an issue of this one. */
   const stateOf = async (ref: string): Promise<Issue["state"]> => {
     const qualified = QUALIFIED_REF.exec(ref);
@@ -127,6 +153,41 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
     ensured.add(name);
   };
 
+  /**
+   * Creates `name` unless the repository has it; an existing label keeps the
+   * colour and description a human gave it. Once per process is enough.
+   */
+  const ensureLabelExists = async (name: string): Promise<void> => {
+    if (ensured.has(name)) return;
+    const { color, description } = labelSpec(labelPrefix, name);
+    const args = ["label", "create", name, "--color", color, "--description", description];
+    const result = await ghResult(args);
+    if (result.code !== 0 && !/already exists/i.test(result.stderr)) throw new ExecError(what(addressed(args, false)), result);
+    ensured.add(name);
+  };
+
+  /** Writes a new open issue carrying `labels` and returns its number and its database id (what sub-issue and dependency writes take). */
+  const newIssue = async (title: string, body: string, labels: readonly string[]): Promise<{ id: number; number: number }> => {
+    for (const label of labels) await ensureLabelExists(label);
+    const out = await gh(["api", "--method", "POST", "repos/{owner}/{repo}/issues", "-f", `title=${title}`, "-f", `body=${body}`, ...labels.flatMap((l) => ["-f", `labels[]=${l}`]), "--jq", "{id, number}"]);
+    return JSON.parse(out) as { id: number; number: number };
+  };
+
+  /** The database id of a blocker given as `12`, `#12` or `owner/repo#12`. */
+  const databaseIdOf = async (ref: string): Promise<string> => {
+    const qualified = QUALIFIED_REF.exec(ref);
+    const path = qualified === null ? `repos/{owner}/{repo}/issues/${numberOf(ref)}` : `repos/${qualified[1] ?? ""}/issues/${qualified[2] ?? ""}`;
+    return (await gh(["api", path, "--jq", ".id"], qualified !== null)).trim();
+  };
+
+  const addBlocker = async (id: string, blocker: string): Promise<void> => {
+    const blockerId = await databaseIdOf(blocker);
+    await gh(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${numberOf(id)}/dependencies/blocked_by`, "-F", `issue_id=${blockerId}`]);
+  };
+
+  /** A blocker id as `refOf` spells it: `12` for `#12`, a qualified ref unchanged. */
+  const blockerKey = (ref: string): string => (QUALIFIED_REF.test(ref) ? ref : numberOf(ref));
+
   const setStateLabel = async (id: string, label: string): Promise<void> => {
     const { add, remove } = swapStateLabel((await getIssue(id)).labels, label);
     if (add.length === 0 && remove.length === 0) return;
@@ -142,6 +203,10 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
 
   return {
     getIssue,
+    async comments(id) {
+      const raw = JSON.parse(await gh(["issue", "view", numberOf(id), "--json", "comments"])) as { comments?: { createdAt: string; body: string }[] };
+      return (raw.comments ?? []).map((c) => ({ at: c.createdAt, body: c.body }));
+    },
     async children(parent) {
       const out = await gh(["api", "--paginate", `repos/{owner}/{repo}/issues/${numberOf(parent)}/sub_issues`, "--jq", ".[].number"]);
       // Lowest number first: the order the sub-issues were written in.
@@ -160,10 +225,7 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
       throw new ExecError(what(args), result);
     },
     async blockers(id) {
-      const listed = parseBlockedBy((await getIssue(id)).body);
-      const open: string[] = [];
-      for (const blocker of listed) if ((await stateOf(blocker)) !== "closed") open.push(blocker);
-      return open;
+      return (await dependencies(id)).filter((d) => d.state.toLowerCase() !== "closed").map(refOf);
     },
     claim: (id) => setStateLabel(id, running),
     async block(id, text) {
@@ -177,6 +239,44 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
     setStateLabel,
     comment,
     isClosed: async (id) => (await stateOf(id)) === "closed",
+    async create({ title, body, kind }) {
+      return String((await newIssue(title, body, [`${KIND_LABEL}${kind}`])).number);
+    },
+    async createChild(parent, { title, body, blockedBy }) {
+      const child = await newIssue(title, body, [`${KIND_LABEL}task`]);
+      await gh(["api", "--method", "POST", `repos/{owner}/{repo}/issues/${numberOf(parent)}/sub_issues`, "-F", `sub_issue_id=${child.id}`]);
+      for (const blocker of blockedBy) await addBlocker(String(child.number), blocker);
+      return String(child.number);
+    },
+    async setKind(id, kind) {
+      const label = `${KIND_LABEL}${kind}`;
+      const labels = (await getIssue(id)).labels;
+      const remove = labels.filter((l) => l.startsWith(KIND_LABEL) && l !== label);
+      const add = labels.includes(label) ? [] : [label];
+      if (add.length === 0 && remove.length === 0) return;
+      for (const l of add) await ensureLabelExists(l);
+      await gh(["issue", "edit", numberOf(id), ...add.flatMap((l) => ["--add-label", l]), ...remove.flatMap((l) => ["--remove-label", l])]);
+    },
+    async setBody(id, body) {
+      await gh(["issue", "edit", numberOf(id), "--body", body]);
+    },
+    async addLabel(id, label) {
+      await ensureLabelExists(label);
+      await gh(["issue", "edit", numberOf(id), "--add-label", label]);
+    },
+    async removeLabel(id, label) {
+      if (!(await getIssue(id)).labels.includes(label)) return;
+      await gh(["issue", "edit", numberOf(id), "--remove-label", label]);
+    },
+    async setBlockers(id, ids) {
+      const current = await dependencies(id);
+      const wanted = [...new Set(ids.map(blockerKey))];
+      const held = current.map(refOf);
+      for (const blocker of wanted) if (!held.includes(blocker)) await addBlocker(id, blocker);
+      for (const dep of current) {
+        if (!wanted.includes(refOf(dep))) await gh(["api", "--method", "DELETE", `repos/{owner}/{repo}/issues/${numberOf(id)}/dependencies/blocked_by/${dep.id}`]);
+      }
+    },
     async list({ labels }) {
       // The REST endpoint pages to the end where `gh issue list` stops at its --limit. Its `labels` ANDs a
       // comma-separated list, so a label with a comma in it is matched here only; pull requests are left out.

@@ -25,7 +25,7 @@ The reference for people who run, extend and adapt a sous project. The
 15. [Add a step](#15-add-a-step)
 16. [Add or change a flow](#16-add-or-change-a-flow)
 17. [Adapt the plan phase](#17-adapt-the-plan-phase)
-18. [Use another tracker](#18-use-another-tracker)
+18. [Write an adapter](#18-write-an-adapter)
 19. [Run with `lifecycle: steps`](#19-run-with-lifecycle-steps)
 20. [Run as an automated loop](#20-run-as-an-automated-loop)
 21. [Multi-repo setup](#21-multi-repo-setup)
@@ -137,15 +137,20 @@ npx sous init
 3. installs the skills `.sous/skills/INSTALL` lists (one `<name>` or
    `<name> model-invocable` per line) into the skills folder of every agent
    provider the flows name: `.claude/skills/` for `claude`, `.agents/skills/`
-   for `codex` (`.claude/skills/` alone when there are no flows). Each
+   for `codex` (`.claude/skills/` alone when there are no flows). An entry
+   names the starter's own `skills/<name>` first and the skill of that name
+   the package ships second, so a starter overrides an engine skill by
+   carrying a folder of its name; the package ships `sous-run`. Each
    listed folder is copied whole; for an entry marked `model-invocable` the
    `disable-model-invocation:` line of `SKILL.md` and the
    `allow_implicit_invocation:` line of `agents/openai.yaml` are dropped, so
    a run can call it. A starter without `skills/INSTALL` installs no skill;
-   an entry naming no folder of `skills/`, or a skill folder the repository
+   an entry naming a folder of neither, or a skill folder the repository
    already has, stops init before it writes anything (`--force` replaces
    such a folder whole). `/sous-plan` and `sous-run` are among the default
-   starter's listed skills;
+   starter's listed skills, `sous-run` alone the minimal starter's; a
+   package skill is installed from the package and not copied into
+   `.sous/skills/`;
 4. runs `npm install` in `.sous/`;
 5. prints the checklist, without the items whose files the starter does
    not have.
@@ -154,8 +159,8 @@ Two starters are bundled; `--starter <name>` picks one:
 
 | Starter | Holds | Pick it when |
 | --- | --- | --- |
-| `default` (no `--starter`) | the `task`, `feature` and `bench` flows, eleven steps, the plan prompt, templates, the vendored skills, `/sous-plan` and `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
-| `minimal` | the `bench` flow with its module step `hello-world` and agent step `tell-a-joke`, `sous-run`, the tracker sheets, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
+| `default` (no `--starter`) | the `task`, `feature` and `bench` flows, eleven steps, the plan prompt, templates, the vendored skills, `/sous-plan`, the INSTALL list with `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
+| `minimal` | the `bench` flow with its module step `hello-world` and agent step `tell-a-joke`, the INSTALL list with `sous-run`, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
 
 `--starter <dir>` copies any other folder instead. A value with no `/`
 that does not start with `.` is a bundled starter's name, and an unknown
@@ -171,7 +176,7 @@ What the repository looks like afterwards:
 
 ```
 your-project/
-├── .claude/skills/<name>/        # every skill .sous/skills/INSTALL lists, sous-plan and sous-run among them; installed by init
+├── .claude/skills/<name>/        # every skill .sous/skills/INSTALL lists, sous-plan and the package's sous-run among them; installed by init
 ├── .agents/skills/<name>/        # the same for codex, only when a flow names a codex agent
 ├── specs/<id>-<slug>/spec.md     # written by /sous-plan; the specsDir setting, ../specs from .sous
 └── .sous/
@@ -199,9 +204,8 @@ your-project/
     │   ├── merge/
     │   ├── hello-world/
     │   └── tell-a-joke/
-    ├── skills/                   # vendored skills (VENDORED.md names source and license), sous-plan/ and sous-run/; INSTALL lists what init installs
+    ├── skills/                   # vendored skills (VENDORED.md names source and license) and sous-plan/; INSTALL lists what init installs, sous-run from the package
     ├── prompts/plan.md           # the procedure /sous-plan follows; ADAPT notes mark what to change
-    ├── trackers/<tracker>.md     # github, beads, local: the tracker's verbs for the plan prompt
     ├── templates/                # spec.md, spec-amendment.md, child.md, task.md: the shapes the prompts write
     ├── test/                     # the project's step and flow tests, over sous-factory/testing
     ├── worktrees/<branch>/       # the run's worktree, created at the first run (gitignored)
@@ -221,7 +225,7 @@ init: still to do by hand:
   1. .sous/steps/verify/eval.ts: fill CHECKS
   2. .sous/sous.yaml: tracker, baseBranch, branch template, lifecycle; engine: names the engines these definitions run on
   3. .sous/flows/*.yaml: agent models and allowedLabels; create the labels on the tracker
-  4. .sous/prompts/plan.md: follow its ADAPT notes; it speaks to the tracker through .sous/trackers/<tracker>.md and writes the shapes in .sous/templates/
+  4. .sous/prompts/plan.md: follow its ADAPT notes; it speaks to the tracker through sous issue and writes the shapes in .sous/templates/
   5. cd .sous && ./sous validate && npx vitest run; then ./sous run <issue> --flow bench
 ```
 
@@ -245,9 +249,9 @@ init: still to do by hand:
 4. **`prompts/plan.md`.** The plan prompt carries `<!-- ADAPT: … -->`
    notes naming what is repository-specific: rule files, the spec folder,
    the kinds. Apply each and delete the note. The prompt speaks to the
-   tracker only through the verbs in `trackers/<tracker>.md`; the starter
-   ships a sheet for `github`, `beads` and `local`, and a tracker module
-   of your own gets a sheet beside it. The shapes it writes, the spec and
+   tracker only through `sous issue` ([chapter 12](#12-cli)), which runs
+   against the configured tracker, so it plans the same on `github`,
+   `beads`, `local` and a module of your own. The shapes it writes, the spec and
    the issue bodies, are the files under `templates/`.
 5. **Verify.** `./sous validate` checks every flow and step; the tests
    walk the flows over fakes; `bench` is a flow that runs one module step
@@ -288,7 +292,20 @@ it:
   steps that route to `done`; `init` and `merge` are starter steps, not
   engine features. To begin there rather than delete your way to it,
   `sous init --starter minimal` copies `starters/minimal`: the `bench`
-  flow, its two steps, `sous-run` and the tests, nothing of the plan phase.
+  flow, its two steps, an INSTALL list naming the package's `sous-run`
+  and the tests, nothing of the plan phase.
+
+**The rule that draws the line.** The engine is what a second starter
+with a different philosophy would not need to change; a starter is one
+opinion about planning and delivery. The engine holds the CLI, the ports
+and their adapters, the executor and `ctx`, the run record, the skill
+installer, and a skill that uses only engine surface (`sous-run`); a
+starter holds the flows, steps, prompts, templates, verify checks, the
+vendored skills and `sous-plan` with its plan procedure. Two consequences:
+a session reaches the tracker through `sous issue`
+([chapter 12](#12-cli)), never through a sheet; a convention a starter's
+templates define (a body section such as `## Acceptance criteria`) is read
+on the starter's side, never hard-wired in the engine.
 
 **Upgrading the engine** is `npm update sous-factory` in `.sous/`. Your
 `.sous/` files are not touched; a new starter version changes nothing in
@@ -678,11 +695,15 @@ which changes its exit code: `warning: ~/.claude/skills/<name> shadows
 listed skill the home directory also holds, and `warning:
 .claude/skills/<name> missing; run sous init` for a listed skill absent
 from the skills folder of an agent the flows name (`.agents/skills/` for
-Codex). Without a list it says nothing about skills.
+Codex). It resolves each entry as init does, the project's
+`skills/<name>` first and the package's skill second, and warns about an
+entry neither holds. Without a list it says nothing about skills.
 
 Among the skills it installs, `sous init` puts two of sous's own into `.claude/skills/`:
-`/sous-plan` ([how-to 17](#17-adapt-the-plan-phase)) and `sous-run`, the
-bridge between a Claude Code session and the CLI. The model invokes
+`/sous-plan` ([how-to 17](#17-adapt-the-plan-phase)), from the starter, and
+`sous-run`, from the engine package (a starter overrides it by carrying a
+`skills/sous-run/` folder), the bridge between a Claude Code session and
+the CLI. The model invokes
 `sous-run` when the human talks about the factory or a run in plain words
 (or as `/sous-run <words>`); it reads `sous status --json` or `sous status
 <issue> --json` and serves four intents: status in one fixed layout (mode,
@@ -691,8 +712,9 @@ named in the same turn (`<name>#<issue>` in a home when the number is
 ambiguous), explaining a blocked run with its two ways out (fix in the
 worktree, or amend with `/sous-plan`, then run again), and a report of
 runs, steps, time, cost and where the time went; on an explicit ask it
-also hands an issue to the daemon by setting `<labels>:ready` through the
-tracker sheet. It never runs `sous run` for an issue not named in the same
+also hands an issue to the daemon with `sous issue ready <issue>`, and it
+reads an issue's blocked comment with `sous issue view <issue> --json`,
+on any tracker. It never runs `sous run` for an issue not named in the same
 turn, never pushes, never edits a worktree, never closes an issue, never
 sets a label other than ready and never runs `sous watch`.
 
@@ -787,7 +809,7 @@ engine talks to it through one port, `Tracker`, which steps reach as
 
 | Method | Meaning |
 | --- | --- |
-| `getIssue(id)` | `{ id, ref, title, body, labels, state }`. `id` is the tracker's own id; `ref` is how it writes it in text. An id the tracker has no issue under throws `IssueNotFoundError` (exported by `sous-factory`), or any error whose `code` is `"ISSUE_NOT_FOUND"`; `sous run` in a home repository counts only that as a miss and stops at any other error. |
+| `getIssue(id)` | `{ id, ref, title, body, labels, state, kind? }`; `kind` is `feature`, `task` or `bug` where the tracker records one of them. `id` is the tracker's own id; `ref` is how it writes it in text. An id the tracker has no issue under throws `IssueNotFoundError` (exported by `sous-factory`), or any error whose `code` is `"ISSUE_NOT_FOUND"`; `sous run` in a home repository counts only that as a miss and stops at any other error. |
 | `children(parent)` | Ids of the native children, open and closed, in the order work should pick them. |
 | `parent(id)` | Id of the native parent, or `undefined`. |
 | `blockers(id)` | Ids of the issues still open that must close before `id` may start. |
@@ -798,28 +820,44 @@ engine talks to it through one port, `Tracker`, which steps reach as
 | `comment(id, body)` | A comment. |
 | `isClosed(id)` | Whether the issue is closed. |
 | `list({ labels })` | Every open issue carrying every label in `labels`, as `getIssue` returns them, in ascending numeric id order (`9` before `10`, `bd-9` before `bd-10`). |
+| `create({ title, body, kind })` | A new open issue of that kind; returns its id. |
+| `createChild(parent, { title, body, blockedBy })` | A new open task linked as `parent`'s child the way the tracker links children, blocked by `blockedBy`; returns its id. |
+| `setKind(id, kind)` | Replace the kind. |
+| `setBody(id, body)` | Replace the body. |
+| `addLabel(id, label)` / `removeLabel(id, label)` | Add or remove one label, creating it where the tracker needs labels to exist first. |
+| `setBlockers(id, ids)` | Replace the blocker list. |
+| `comments(id)` | The comments, oldest first, as `{ at, body }` (`at` an ISO time). |
 
 `claim`, `block` and `close` are the run's lifecycle
 ([chapter 11](#11-run-record-lifecycle-resume)); `setStateLabel` and
 `comment` are what steps use for everything else, such as the
-`sous:merged` label the `merge` step sets.
+`sous:merged` label the `merge` step sets. The authoring verbs, from
+`create` to `comments`, are what `sous issue` runs
+([chapter 12](#12-cli)).
 
 ### Built-in trackers
 
 **`github`**. Issues are read with `gh issue view` and listed
 with `gh api --paginate` over the open issues with the labels, every page,
 pull requests left out; children are
-native sub-issues ordered by number, blockers are the issue numbers under
-a `## Blocked by` heading in the body (as `/sous-plan` writes them); a
-line `owner/repo#n` names an issue of another repository, which `gh` is
-asked about (`blockers()` and `isClosed()`).
+native sub-issues ordered by number, and blockers are GitHub's native
+issue dependencies (the issue's "blocked by" list, read and written
+through the `dependencies/blocked_by` endpoints); the body is never read
+for either. A dependency on an issue of another repository reads back as
+`owner/repo#n`, and `isClosed()` asks that repository about it.
 `claim` sets `<labels>:running`, `block` sets `<labels>:blocked`
 and comments, `close` closes (`<labels>` is `tracker.labels`). Labels are
 created on first use. `#96` and `96` name the same issue. `tracker.repo`
 (`owner/name`, required) is addressed on every call (`-R owner/name`, and
 the path of each `gh api` endpoint); the checkout's origin is never
 asked, so a repository whose issues live in another one names that one
-([how-to 21](#21-multi-repo-setup)).
+([how-to 21](#21-multi-repo-setup)). The kind is the `type:<kind>` label,
+which `create` and `setKind` set, removing any other `type:*` label.
+`createChild` creates a `type:task` issue, links it as a native sub-issue
+of the parent and records each blocker as a dependency; `setBlockers`
+adds the missing dependencies and removes the extra ones; `addLabel`
+creates a missing label first (an existing one keeps its colour);
+`comments` reads the issue's comments.
 
 **`beads`** (`bd`). `sous run <bead-id>`. Issues are read live with
 `bd show --json` and listed with `bd list --label …` (the `type:*` and
@@ -828,18 +866,31 @@ asked, so a repository whose issues live in another one names that one
 `type:<issue_type>` label is added so `allowedLabels` match without
 labelling by hand. `claim` is `bd update --claim` under an actor that names
 the run's branch, so two runs never take the same bead; `close` is `bd
-close`; comments go to `<runsDir>/<id>/comments.md`, since bd has none.
+close`; comments go to `<runsDir>/<id>/comments.md`, since bd has none,
+and `comments` reads that file back. The kind is the bead's issue type, an
+epic a feature: `create` makes a bead of that type (`bd create --type`,
+a feature as an epic) and `setKind` changes it (`bd update --type`).
+`createChild` makes a task under the parent (`bd create --parent`,
+without copying the parent's labels) and adds a `blocks` dependency per
+blocker (`bd dep add`); `setBlockers` adds and removes `blocks`
+dependencies until they are the given ids, leaving the parent link alone.
+`setBody` writes the body as the description and clears design,
+acceptance criteria and notes, so the body reads back as written;
+`addLabel` and `removeLabel` edit bd's own labels.
 
 **`local`**. Issues as files for a repository whose tracker sous must not
 touch: `tracker: { type: local, dir: issues, shared: false, labels: sous }`, one `<id>.json` per issue with
 `{ id, title, body, labels, state }` and optional `children` and
-`blockedBy` id lists; comments are appended to `<id>.comments.md`;
-`list` scans the folder. Nothing leaves the machine.
+`blockedBy` id lists; comments are appended to `<id>.comments.md` and
+`comments` reads them back from its `## <ISO time>` headings; `list` scans
+the folder. The kind is the `type:<kind>` label, which `setKind` replaces.
+`create` writes the next free integer id; `createChild` writes the child
+with its `blockedBy`, a `type:task` label, and appends it to the parent's
+`children`. Nothing leaves the machine.
 
 `beads` and `local` cannot follow a blocker in another repository: an
-`owner/repo#n` under `## Blocked by` (or in `blockedBy`) makes
-`blockers()` fail with an error naming it, and `sous watch` skips the
-issue saying so.
+`owner/repo#n` in `blockedBy` makes `blockers()` fail with an error naming
+it, and `sous watch` skips the issue saying so.
 
 ### Writing a tracker module
 
@@ -865,6 +916,14 @@ const factory: TrackerFactory = (options, env) => {
     comment: async (id, body) => { /* POST /issue/<id>/comment */ },
     isClosed: async (id) => false,
     list: async ({ labels }) => [], /* search open issues carrying every label */
+    create: async ({ title, body, kind }) => { /* POST /issue */ return "CA-1"; },
+    createChild: async (parent, { title, body, blockedBy }) => { /* POST /issue with a parent link and blocker links */ return "CA-2"; },
+    setKind: async (id, kind) => undefined,
+    setBody: async (id, body) => undefined,
+    addLabel: async (id, label) => undefined,
+    removeLabel: async (id, label) => undefined,
+    setBlockers: async (id, ids) => undefined,
+    comments: async (id) => [], /* [{ at: "2026-12-05T10:00:00Z", body: "…" }] */
   };
   return tracker;
 };
@@ -878,9 +937,9 @@ tracker: { type: trackers/jira.ts, shared: false, labels: sous, project: CA }
 ```
 
 `sous validate` builds the module and lists any port method it lacks.
-The only parsing the engine does on issue text is none at all: what a
-body means is the adapter's business, which is why the GitHub adapter
-owns the `## Blocked by` rule.
+The engine parses no issue text: parent and blockers are tracker data on
+every built-in tracker, and a body's sections mean what a starter's
+templates say they mean, to the starter alone.
 
 ## 11. Run record, lifecycle, resume
 
@@ -985,6 +1044,12 @@ changes nothing). Everything else on the tracker, such as the
 sous init [--starter <name|dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, install the skills skills/INSTALL lists, print the checklist; --starter: default (bundled, without the flag), minimal (bundled) or a folder; --no-install: definitions only
 sous run <issue | name#issue> [--flow <name>] [--restart]  # validate, then start or continue; <issue> is the tracker's id (96, #96, a bead id), passed on as typed but for one leading #; name#issue, in a home repository (repos:) only: that entry's tracker alone
 sous status [<issue>] [--json]        # the factory overview, or one issue's session facts and timeline; --json: the same as one JSON document
+sous issue view <issue> [--json]      # ref, title, state, kind, labels, parent, children, open blockers, comments, body; --json: the same as one object
+sous issue create --title <t> --kind feature|task|bug [--body-file <f>] [--repo <name>]  # a new issue; prints its ref
+sous issue child <parent> --title <t> [--body-file <f>] [--blocked-by <issue>]...  # a new task under <parent> with its blockers; prints its ref
+sous issue edit <issue> [--body-file <f>] [--kind <k>] [--blocked-by <issue>]...  # replace the body, the kind, the blockers: only what a flag names
+sous issue label <issue> [--add <l>]... [--remove <l>]...  # add and remove labels
+sous issue ready <issue>              # set <labels>:ready, for sous watch to pick up
 sous graph <flow>                     # Mermaid diagram from the YAML
 sous validate                         # sous.yaml, every flow and step, the tracker module
 sous watch [--once] [--interval s]    # start ready issues unattended, one run per repository at a time (how-tos 20, 21)
@@ -1006,6 +1071,22 @@ accept, or an issue the named flow's `allowedLabels` refuse; 1 blocked, crashed,
 interrupted. `sous watch --once` exits 0 after its pass, 1 when the
 tracker could not be asked; `sous watch` exits 130/143 on a signal and 1
 when another one is live ([how-to 20](#20-run-as-an-automated-loop)).
+
+`sous issue` is the configured tracker for a planning session or a skill,
+which cannot call the engine's adapters: one command family on every
+tracker instead of each tracker's own CLI. `<issue>` takes the forms
+`sous run` takes (`12`, `#12`, and `name#12` in a home repository) and is
+found the same way. A body comes from `--body-file <f>`, or from stdin
+with `--body-file -`; there is no inline body flag. `create` and `child`
+print the new issue's ref alone on stdout (`#12`, or `name#12` in a home
+repository) so a prompt can capture it. In a home repository `create`
+needs `--repo <name>` and, on a shared tracker, labels the issue
+`repo:<name>`; `child` copies the parent's `repo:*` label; `--repo` is
+refused in a single repository. Every input is checked before anything is
+written: an unknown issue, a missing `--title` or `--kind`, a kind outside
+the three, or a `--blocked-by` naming an unknown issue exits 1 with one
+line on stderr. The engine range gates it as it gates `sous run`. Every
+verb works on the `github`, `beads` and `local` trackers.
 
 ---
 
@@ -1275,13 +1356,13 @@ for a new flow the same way.
 **When:** after `init`, and when the repository's rules or layout change.
 
 **Files:** `prompts/plan.md` (the procedure `/sous-plan` follows, the
-same for every tracker), `trackers/<tracker>.md` (the tracker sheet: how
-each verb the prompt uses in bold is done on that tracker, how the issue
-is written in text, where the kind lives, and how the parent and the
-blockers of a child are expressed), `templates/` (`spec.md` and
-`spec-amendment.md`, the headings every step reads by name; `child.md`
-and `task.md`, the issue bodies the run phase parses, with the parsing
-contract in their comments), `skills/sous-plan/SKILL.md` and its
+same for every tracker: each verb it uses in bold is defined once, in its
+inputs, as the `sous issue` command that does it), `templates/`
+(`spec.md` and `spec-amendment.md`, the headings every step reads by
+name; `child.md` and `task.md`, the issue bodies, `## What to build` and
+`## Acceptance criteria`, which implement and review receive verbatim;
+the parent and the blockers of a child are tracker data, given to
+`sous issue child`), `skills/sous-plan/SKILL.md` and its
 installed copy `.claude/skills/sous-plan/SKILL.md` (which only starts
 the prompt).
 [`PLAN-SKILL-FLOW.md`](PLAN-SKILL-FLOW.md) draws the procedure as one
@@ -1292,8 +1373,8 @@ point: the rule files to read, the `specs/` folder (the `specsDir`
 setting), the kinds and what they mean for the landing commit, the body
 sections the steps parse. Apply each and delete the note;
 `test/prompts.test.ts` requires the prompt to name the vendored skills it
-sends the session to, to speak to the tracker through the sheet's verbs
-only, and every sheet to define every verb.
+sends the session to, to define every bold verb as a `sous issue`
+command, and to run no `gh` or `bd` command of its own.
 
 What the procedure does, in order: resolve the issue (or create it), check
 the preconditions, decide the target from the run state (a running issue
@@ -1309,8 +1390,9 @@ into shape.
 In a home repository the session first asks which `repos:` entry the
 work targets; that checkout then holds the spec, the commit, the
 settings and the tracker. On a shared tracker (`tracker.shared: true`),
-at GO the issue and every child get exactly one `repo:<name>` label,
-created in the tracker when missing, which tells `sous watch`, and
+the issue and every child carry exactly one `repo:<name>` label
+(`sous issue create` and `child` set it; at GO the session sets it on an
+existing issue that lacks it), which tells `sous watch`, and
 `sous run` in a home repository, which repository runs the work ([how-to 21](#21-multi-repo-setup)):
 the repository's own name, or the chosen entry's. On a repository's own
 tracker (`shared: false`) the session sets no `repo:*` label: the tracker
@@ -1322,7 +1404,9 @@ recommending yes. On a yes it sets `sous:ready` on the issue itself (never
 on a feature's children, which the feature flow picks itself), creating
 the label where the tracker needs it, so `sous watch` picks the issue up;
 on a no the report names `sous:ready` as the manual step beside
-`./sous run`. The session never runs `./sous`.
+`./sous run`. The session runs no `sous` command but `sous issue` and
+`sous status --json`, which it reads beside the state labels for the run
+state, since bd marks a running bead by its claim and not by a label.
 
 The spec format is `templates/spec.md`: the headings, and under each a
 placeholder saying what the section holds and who writes it. The plan
@@ -1357,43 +1441,57 @@ Everything above that section stays the plan session's.
 **Check:** `npx vitest run test/prompts.test.ts`; then plan one small
 issue with `/sous-plan` and read the spec it writes.
 
-## 18. Use another tracker
+## 18. Write an adapter
 
 **When:** issues live in bd, in files, or in a tracker the engine does
 not ship.
 
-**Files:** `sous.yaml`; for a module, a file under `.sous/`.
+**Files:** `sous.yaml`; for a tracker the engine does not ship, an
+adapter module under `.sous/`.
+
+A built-in tracker is one line of `sous.yaml`:
 
 ```yaml
 tracker: { type: beads, shared: false, labels: sous }   # bd; run as sous run <bead-id>
 ```
 
-The plan phase follows the tracker too, through `trackers/<tracker>.md`:
-the starter's `beads.md` creates a feature as an epic with child beads,
-puts acceptance criteria into bd's own field, and wires blockers as
-`blocks` dependencies instead of a `## Blocked by` section; `local.md`
-edits the JSON files. A module tracker gets a sheet of its own beside it
-(`trackers/jira.md` next to `trackers/jira.ts`), written from one of the
-shipped ones: the same headings, the module's commands.
-
 ```yaml
 tracker: { type: local, dir: issues, shared: false, labels: sous }   # files under .sous/issues/
 ```
 
+Any other tracker is an adapter: a module that implements the `Tracker`
+port ([chapter 10](#10-trackers), "Writing a tracker module", has the
+skeleton), named by its path:
+
 ```yaml
-tracker: { type: trackers/jira.ts, shared: false, labels: sous, project: CA }   # a module of your own, see chapter 10
+tracker: { type: trackers/jira.ts, shared: false, labels: sous, project: CA }   # a module of your own
 ```
+
+The adapter implements every method of the port, and nothing else is
+needed. The run phase uses the reading and lifecycle methods:
+`getIssue`, `children`, `parent`, `blockers`, `isClosed`, `list`,
+`claim`, `block`, `close`, `setStateLabel` and `comment`. The plan phase
+and the `sous-run` skill reach the tracker through `sous issue`
+([chapter 12](#12-cli)), which runs the authoring verbs: `create`,
+`createChild`, `setKind`, `setBody`, `addLabel`, `removeLabel`,
+`setBlockers` and `comments`. Record the parent and the blockers as the
+tracker's own data (a link, a dependency, a field), so `children`,
+`parent` and `blockers` read back what `createChild` and `setBlockers`
+wrote; the engine reads no body section for them. The kind is
+`feature`, `task` or `bug`, stored however the tracker stores a type.
 
 What changes with the tracker: how `ref` is written (`#96` on GitHub, the
 bead id in bd), where children and blockers come from, what `claim`
-means, and whether comments exist. What does not change: the flows and
-steps, since they only use `ctx.tracker` and `ctx.issue`/`ctx.work`. The
-`type:*` labels that `allowedLabels` match must exist on the tracker: bd
-derives them from its issue type, local files list them, a module returns
-whatever it decides.
+means, and where comments live. What does not change: the flows and
+steps, since they only use `ctx.tracker` and `ctx.issue`/`ctx.work`, and
+the plan prompt, since it only runs `sous issue`. The `type:*` labels
+that `allowedLabels` match must be in the labels `getIssue` returns: bd
+derives them from its issue type, local files list them, an adapter
+returns whatever it decides.
 
-**Check:** `./sous validate` builds a module tracker and names any
-missing method; `./sous run <id> --flow bench` reads an issue through it without
+**Check:** `./sous validate` builds the adapter and names every method
+it lacks, the authoring verbs included; `./sous issue view <id>` reads an
+issue through it; `./sous run <id> --flow bench` runs one without
 writing.
 
 ## 19. Run with `lifecycle: steps`
@@ -1419,7 +1517,7 @@ closes sub-issues itself in both modes, since that is a step's business
 either way.
 
 **Check:** the lifecycle tests in `test/flows.test.ts` assert what the
-tracker saw after a walk; `fakeTracker().claims` and `.comments` show the
+tracker saw after a walk; `fakeTracker().claims` and `.posted` show the
 writes.
 
 ## 20. Run as an automated loop
@@ -1628,8 +1726,9 @@ create repo:web -R acme/planning`); `/sous-plan` sets them at GO.
 
 **Issues kept elsewhere.** A GitHub-tracked repository whose issues live
 in another repository names it in `tracker.repo: owner/name`
-([chapter 10](#10-trackers)). Under `## Blocked by`, `owner/repo#n` names
-a blocker in another GitHub repository.
+([chapter 10](#10-trackers)). A native dependency on an issue of another
+GitHub repository is a blocker like any other; `blockers()` names it
+`owner/repo#n`.
 
 **The run viewer.** `./sous ui` in the home repository lists the runs of
 every listed repository in one list, the repository's folder in a column,
@@ -1679,7 +1778,7 @@ envelope, `jokeEval(ctx, { topic: "t" }, { summary, commits: [], output })`.
 A flow: `loadFlow(file, { stepsDir })`, then `walk(flow, ports)` with the
 agent answers scripted in order (`agentResult(session, envelope, costUsd?)`) and
 `exec` answers per command (`{ "npm test": ok("…") }`). The returned
-session's `history` is the step sequence; `ports.tracker.comments`,
+session's `history` is the step sequence; `ports.tracker.posted`,
 `ports.git.committed` and `ports.sandbox.execs` show the side effects.
 `test/flows.test.ts` is the template.
 
@@ -1687,10 +1786,11 @@ session's `history` is the step sequence; `ports.tracker.comments`,
 
 **When:** updating the skills the prompts point at, or replacing them.
 
-**Files:** `skills/` (everything but `sous-plan/` and `sous-run/` is vendored from
+**Files:** `skills/` (everything but `sous-plan/` is vendored from
 [mattpocock/skills](https://github.com/mattpocock/skills), MIT),
 `skills/VENDORED.md` (source commit and the table of who uses what),
-`skills/INSTALL` (the skills `init` installs).
+`skills/INSTALL` (the skills `init` installs; `sous-run` among them,
+which the engine package ships, so the starter carries no folder of it).
 
 The prompts reach a skill the way its author wrote it, "call the Skill
 tool with "<skill>"", and so does one skill reaching another (`implement`

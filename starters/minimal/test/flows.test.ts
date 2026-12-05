@@ -71,7 +71,7 @@ describe("bench", () => {
 
     expect(ports.sandbox.execs).toEqual([]);
     expect(ports.git.committed).toEqual([]);
-    expect(ports.tracker.comments).toEqual([]);
+    expect(ports.tracker.posted).toEqual([]);
     // The harness runs no lifecycle, so no label here; `lifecycle: steps` keeps `sous run` from claiming the issue too.
     expect(ports.tracker.issues.get(ISSUE)).toMatchObject({ state: "open", labels: [] });
   });

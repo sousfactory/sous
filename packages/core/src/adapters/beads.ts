@@ -5,12 +5,15 @@
  * two runs never take the same bead; `close` is `bd close`; `block` adds the
  * blocked label. Comments go to `<dir>/<id>/comments.md` (dir: the runs
  * folder), since bd has no comments. An epic's beads are its children, by
- * priority then age; `blocks` edges are the blockers.
+ * priority then age; `blocks` edges are the blockers. Authoring writes the
+ * same shapes: a kind is the bead's issue type (feature as epic), a child is
+ * `bd create --parent`, a blocker is `bd dep add`, a body is the description
+ * with the other text fields cleared.
  */
-import { appendFile, mkdir } from "node:fs/promises";
+import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SousError } from "../exec/errors.js";
-import { byId, IssueNotFoundError, isQualifiedRef, matchesList, parseBlockedBy, stateLabels, unsupportedQualifiedRef, swapStateLabel, type Tracker, type Issue } from "../ports/tracker.js";
+import { byId, commentEntry, IssueNotFoundError, isQualifiedRef, kindOfLabels, matchesList, parseComments, stateLabels, unsupportedQualifiedRef, swapStateLabel, type Tracker, type Issue, type IssueKind } from "../ports/tracker.js";
 import { safeId } from "../session/paths.js";
 import { exec as defaultExec, type Exec } from "./exec.js";
 
@@ -57,6 +60,13 @@ const bodyOf = (bead: Bead): string =>
 /** Who holds a claimed bead: the git user plus the run's branch, so a human and a run on the same machine stay apart. */
 export const actorOf = (user: string, branch: string): string => `${user.trim() === "" ? "sous" : user.trim()} (sous:${branch})`;
 
+/** The bd issue type a kind is written as: a feature is an epic, as an epic reads back as a feature. */
+const typeOf = (kind: IssueKind): string => (kind === "feature" ? "epic" : kind);
+
+/** The ids a bead's `blocks` edges point at, closed ones included. */
+const blocksOf = (bead: Bead): string[] =>
+  (bead.dependencies ?? []).filter((d) => (d.dependency_type ?? d.type) === "blocks").map((d) => d.id ?? d.depends_on_id ?? "").filter((b) => b !== "");
+
 export type BeadsOptions = { dir: string; cwd: string; labelPrefix?: string; exec?: Exec; clock?: () => Date };
 
 export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defaultExec, clock = () => new Date() }: BeadsOptions): Tracker => {
@@ -83,7 +93,11 @@ export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defa
     return first as Bead;
   };
 
-  const toIssue = (bead: Bead): Issue => ({ id: bead.id, ref: bead.id, title: bead.title, body: bodyOf(bead), labels: labelsOf(bead), state: bead.status === "closed" ? "closed" : "open" });
+  const toIssue = (bead: Bead): Issue => {
+    const labels = labelsOf(bead);
+    const kind = kindOfLabels(labels);
+    return { id: bead.id, ref: bead.id, title: bead.title, body: bodyOf(bead), labels, state: bead.status === "closed" ? "closed" : "open", ...(kind !== undefined ? { kind } : {}) };
+  };
 
   const getIssue = async (id: string): Promise<Issue> => toIssue(await show(id));
 
@@ -93,13 +107,60 @@ export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defa
     await bd(["update", id, ...add.flatMap((l) => ["--add-label", l]), ...remove.flatMap((l) => ["--remove-label", l])]);
   };
 
+  const commentsPath = (id: string): string => join(dir, safeId(id), "comments.md");
+
   const comment = async (id: string, body: string): Promise<void> => {
     await mkdir(join(dir, safeId(id)), { recursive: true });
-    await appendFile(join(dir, safeId(id), "comments.md"), `## ${clock().toISOString()}\n\n${body}\n\n`, "utf8");
+    await appendFile(commentsPath(id), commentEntry(clock(), body), "utf8");
+  };
+
+  /** `bd create ... --json` prints the new bead; its id is the answer. */
+  const create = async (args: readonly string[]): Promise<string> => {
+    const created = await json(["create", ...args, "--json"]);
+    const id = typeof created === "object" && created !== null ? (created as { id?: unknown }).id : undefined;
+    if (typeof id !== "string" || id === "") throw new SousError("beads: bd create printed no id");
+    return id;
   };
 
   return {
     getIssue,
+    async create({ title, body, kind }) {
+      return create(["--title", title, "--type", typeOf(kind), "--description", body]);
+    },
+    async createChild(parent, { title, body, blockedBy }) {
+      // bd copies the parent's labels by default; a child starts with none, as on the other trackers.
+      const id = await create(["--title", title, "--type", "task", "--parent", parent, "--no-inherit-labels", "--description", body]);
+      for (const blocker of blockedBy) await bd(["dep", "add", id, blocker]);
+      return id;
+    },
+    async setKind(id, kind) {
+      await bd(["update", id, "--type", typeOf(kind)]);
+    },
+    async setBody(id, body) {
+      // getIssue joins description, design, acceptance criteria and notes; the body is the description alone.
+      await bd(["update", id, "--description", body, "--design", "", "--acceptance", "", "--notes", ""]);
+    },
+    async addLabel(id, label) {
+      if ((await show(id)).labels?.includes(label) === true) return;
+      await bd(["update", id, "--add-label", label]);
+    },
+    async removeLabel(id, label) {
+      if ((await show(id)).labels?.includes(label) !== true) return;
+      await bd(["update", id, "--remove-label", label]);
+    },
+    async setBlockers(id, ids) {
+      const current = blocksOf(await show(id));
+      for (const gone of current.filter((b) => !ids.includes(b))) await bd(["dep", "remove", id, gone]);
+      for (const added of ids.filter((b) => !current.includes(b))) await bd(["dep", "add", id, added]);
+    },
+    /** The comment file `comment` appends to; none written yet is no comments. */
+    async comments(id) {
+      const text = await readFile(commentsPath(id), "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      });
+      return parseComments(text);
+    },
     async children(parent) {
       const payload = await json(["list", "--parent", parent, "--all", "-n", "0", "--json"]);
       const beads = Array.isArray(payload) ? (payload as Bead[]) : [];
@@ -110,10 +171,7 @@ export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defa
       return typeof parent === "string" && parent !== "" ? parent : undefined;
     },
     async blockers(id) {
-      const bead = await show(id);
-      const qualified = parseBlockedBy(bodyOf(bead)).find(isQualifiedRef);
-      if (qualified !== undefined) throw unsupportedQualifiedRef("beads", qualified);
-      const deps = bead.dependencies ?? [];
+      const deps = (await show(id)).dependencies ?? [];
       return deps.filter((d) => (d.dependency_type ?? d.type) === "blocks" && d.status !== "closed").map((d) => d.id ?? d.depends_on_id ?? "").filter((b) => b !== "");
     },
     async claim(id, { branch }) {

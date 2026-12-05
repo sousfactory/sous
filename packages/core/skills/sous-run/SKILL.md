@@ -16,13 +16,11 @@ the command it names, and answer in its layout, the same every time.
   overview) and `sous status <issue> --json` (one issue's facts, runs and
   spans). Never parse the plain-text form of `sous status`; it is for
   humans and may change.
-- **The tracker sheet.** For an entry, read `tracker.type` and
-  `tracker.labels` from the `tracker:` block of the entry's
-  `.sous/sous.yaml` (in a home repository, the listed repository's own
-  `.sous/sous.yaml`, at the entry's `path`). The sheet is
-  `.sous/trackers/<type>.md` beside it; this skill uses two of its verbs,
-  **read the issue** and **set ready**, and runs them as the sheet says.
-  `<labels>` is `tracker.labels`.
+- **The tracker.** Reach it only through `sous issue`, which runs against
+  the tracker the entry's `.sous/sous.yaml` configures: `sous issue view
+  <issue> --json` reads an issue (its labels, its comments with their
+  time and body, its body), and `sous issue ready <issue>` sets the ready
+  label `sous watch` picks up. Never run a tracker's own tool for these.
 - **Issue ids** are what the tracker uses: `42`, `#42` (a leading `#` is
   dropped), a bead id like `bd-a3f8`. In a home repository `<name>#<issue>`
   names an entry and an issue.
@@ -111,8 +109,8 @@ turn.
 ## Hand-off
 
 On an explicit ask such as "let the daemon take 42" or "mark 42 ready":
-name the issue back, then set `<labels>:ready` on it through the tracker
-sheet's **set ready** verb. Then read `daemon` from `sous status --json`
+name the issue back, then run `sous issue ready <issue>` (`<name>#<issue>`
+in a home repository). Then read `daemon` from `sous status --json`
 and say either that `sous watch` picks the issue up on its next pass, or
 that no daemon is running, so nothing will pick it up until someone starts
 `sous watch` or runs `sous run <issue>`. Never set ready on your own
@@ -120,9 +118,9 @@ initiative, and never set any other label.
 
 ## Blocked
 
-On "42 is blocked, what now": read the issue's blocked comment through
-the tracker sheet's **read the issue** verb (the latest comment naming
-the step and its log), and `sous status <issue> --json` (`current`,
+On "42 is blocked, what now": read the issue's blocked comment from
+`sous issue view <issue> --json` (the latest of `comments` naming the step
+and its log), and `sous status <issue> --json` (`current`,
 `lastEval` with its `log`, the worktree from the overview row). Read the
 eval log the comment or `lastEval.log` names when the comment alone does
 not say what failed.
@@ -162,7 +160,7 @@ short list or table:
 - Never push.
 - Never edit a file under a worktree.
 - Never close an issue.
-- Never set a label other than `<labels>:ready`.
+- Never set a label other than the one `sous issue ready` sets.
 - Never run `sous watch`.
 
 Starting or stopping the daemon, watching a run in a loop and changing

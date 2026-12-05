@@ -79,7 +79,7 @@ describe("merge", () => {
     expect(f.sandbox.closed).toBe(true);
     expect(f.git.existing.has(BRANCH)).toBe(false);
     expect(f.tracker.issues.get("1")).toMatchObject({ state: "open", labels: ["sous:merged"] });
-    expect(f.tracker.comments).toEqual([
+    expect(f.tracker.posted).toEqual([
       {
         issue: "1",
         body: ["Merged into `main` as sha1: `feat(#1): Test issue`", "", "Sub-issues:", "- 14: done, 2 commits", "- 15: done, 1 commit", "", "Minor review findings (logged, not fixed):", "- minor src/a.ts:3 small thing", "- nit src/b.ts taste"].join("\n"),
@@ -107,7 +107,7 @@ describe("merge", () => {
     expect(f.sandbox.closed).toBe(false);
     expect(f.git.existing.has(BRANCH)).toBe(true);
     expect(f.tracker.issues.get("1")?.labels).toEqual([]);
-    expect(f.tracker.comments).toEqual([]);
+    expect(f.tracker.posted).toEqual([]);
     expect(f.done).toEqual([]);
   });
 
@@ -145,7 +145,7 @@ describe("merge", () => {
     expect(f.git.calls).toContain(`deleteBranch(${REPO}, ${BRANCH}, true)`);
     expect(f.sandbox.closed).toBe(true);
     expect(f.tracker.issues.get("1")).toMatchObject({ state: "open", labels: ["sous:merged"] });
-    expect(f.tracker.comments[0]?.body).toContain("Merged into `main` as sha0:");
+    expect(f.tracker.posted[0]?.body).toContain("Merged into `main` as sha0:");
   });
 
   it("treats a branch that is already gone as merged and skips the branch deletion", async () => {
@@ -167,7 +167,7 @@ describe("merge", () => {
     expect(out).toEqual({ summary: `merge: ${BRANCH} was already in main (sha0); cleaned up`, commits: [], output: { stale: false, sha: "sha0" } });
     expect(closeCalls).toBe(1);
     expect(f.tracker.issues.get("1")?.labels).toEqual(["sous:merged"]);
-    expect(f.tracker.comments[0]?.body).toContain("Merged into `main` as sha0:");
+    expect(f.tracker.posted[0]?.body).toContain("Merged into `main` as sha0:");
     expect(f.done).toEqual([{ work: "1", commits: [] }]);
   });
 
@@ -175,7 +175,7 @@ describe("merge", () => {
     const f = setup({ existing: ["develop", BRANCH], trees: { develop: "t-dev", [BRANCH]: "t-branch" }, ancestors: new Set([`develop..${BRANCH}`]), branches: { [REPO]: "develop" } }, { issue: { id: "1", ref: "#1", title: "Test issue", labels: ["type:task"] } });
     await merge(f.ctx, { baseBranch: "develop" });
     expect(f.git.committed).toEqual([{ cwd: REPO, message: "fix(#1): Test issue", sha: "sha1" }]);
-    expect(f.tracker.comments[0]?.body).toContain("Merged into `develop` as sha1: `fix(#1): Test issue`");
+    expect(f.tracker.posted[0]?.body).toContain("Merged into `develop` as sha1: `fix(#1): Test issue`");
   });
 
   it("cleanUpMerged closes the sandbox, removes the worktree and deletes the branch, skipping a branch already gone", async () => {
@@ -212,7 +212,7 @@ describe("merge", () => {
       ]);
       expect(f.locked).toEqual(f.git.calls.slice(0, 10));
       expect(f.git.pushed).toEqual([{ remote: "origin", branch: "main", sha: "sha1" }]);
-      expect(f.tracker.comments[0]?.body.split("\n")[0]).toBe("Merged into `main` as sha1 and pushed to `origin`: `feat(#1): Test issue`");
+      expect(f.tracker.posted[0]?.body.split("\n")[0]).toBe("Merged into `main` as sha1 and pushed to `origin`: `feat(#1): Test issue`");
       expect(f.tracker.issues.get("1")?.labels).toEqual(["sous:merged"]);
       expect(f.done).toEqual([{ work: "1", commits: ["sha1"] }]);
     });
@@ -233,7 +233,7 @@ describe("merge", () => {
       expect(f.git.calls.at(-1)).toBe(`fastForward(${REPO}, main, origin)`);
       expect(f.git.committed).toEqual([]);
       expect(f.sandbox.closed).toBe(false);
-      expect(f.tracker.comments).toEqual([]);
+      expect(f.tracker.posted).toEqual([]);
     });
 
     it("a failed push keeps the squash on the local base, fails with the push error and says so on the issue", async () => {
@@ -243,7 +243,7 @@ describe("merge", () => {
       );
       expect(f.git.committed).toEqual([{ cwd: REPO, message: "feat(#1): Test issue", sha: "sha1" }]);
       expect(f.git.calls.some((c) => c.startsWith("reset"))).toBe(false);
-      expect(f.tracker.comments).toEqual([
+      expect(f.tracker.posted).toEqual([
         {
           issue: "1",
           body: "Merged into `main` as sha1: `feat(#1): Test issue`; the merge landed locally and was not pushed to `origin`:\n\n```\ngit push failed (exit 1): ! [rejected] main -> main (fetch first)\n```",
@@ -269,6 +269,6 @@ describe("merge", () => {
     const f = setup();
     await merge(f.ctx, { baseBranch: "main" });
     expect(f.tracker.issues.get("1")).toMatchObject({ state: "open", labels: [] });
-    expect(f.tracker.comments).toHaveLength(1);
+    expect(f.tracker.posted).toHaveLength(1);
   });
 });

@@ -34,15 +34,21 @@ export const INSTALL_FILE = "INSTALL";
 /** The marker of an entry whose installed copy may be invoked by the model, whatever upstream says. */
 export const MODEL_INVOCABLE = "model-invocable";
 
-/** One line of `skills/INSTALL`: a folder of the skills folder, and whether its installed copy drops the user-invoked flags. */
-export type InstallEntry = { name: string; modelInvocable: boolean };
+/**
+ * One line of `skills/INSTALL`: a skill, whether its installed copy drops
+ * the user-invoked flags, and whether it comes from the package's skills
+ * folder because the starter has no folder of that name.
+ */
+export type InstallEntry = { name: string; modelInvocable: boolean; packaged: boolean };
 
 /**
- * The entries of `text` (a `skills/INSTALL`), or every line that is not
- * `<name>` or `<name> model-invocable` or names no folder of `skillsDir`,
- * as `<file>:<line>: "<line>" …`. `#` comments and blank lines are skipped.
+ * The entries of `text` (a `skills/INSTALL`), each resolved to the folder
+ * of that name in `skillsDir` first and in `packageSkills` second; or every
+ * line that is not `<name>` or `<name> model-invocable` or names a folder of
+ * neither, as `<file>:<line>: "<line>" …`. `#` comments and blank lines are
+ * skipped.
  */
-export const parseInstall = (text: string, file: string, skillsDir: string): { entries: InstallEntry[] } | { errors: string[] } => {
+export const parseInstall = (text: string, file: string, skillsDir: string, packageSkills: string): { entries: InstallEntry[] } | { errors: string[] } => {
   const entries: InstallEntry[] = [];
   const errors: string[] = [];
   text.split("\n").forEach((raw, i) => {
@@ -50,11 +56,12 @@ export const parseInstall = (text: string, file: string, skillsDir: string): { e
     if (line === "") return;
     const quoted = `${file}:${i + 1}: ${JSON.stringify(line)}`;
     const [name = "", marker, ...rest] = line.split(/\s+/);
+    const holds = (dir: string): boolean => existsSync(join(dir, name, "SKILL.md"));
     if (rest.length > 0 || (marker !== undefined && marker !== MODEL_INVOCABLE) || name.includes("/") || name.startsWith(".")) {
       errors.push(`${quoted} is not <name> or <name> ${MODEL_INVOCABLE}`);
-    } else if (!existsSync(join(skillsDir, name, "SKILL.md"))) {
-      errors.push(`${quoted} names no folder of ${skillsDir}`);
-    } else entries.push({ name, modelInvocable: marker === MODEL_INVOCABLE });
+    } else if (!holds(skillsDir) && !holds(packageSkills)) {
+      errors.push(`${quoted} names no folder of ${skillsDir} or ${packageSkills}`);
+    } else entries.push({ name, modelInvocable: marker === MODEL_INVOCABLE, packaged: !holds(skillsDir) });
   });
   return errors.length > 0 ? { errors } : { entries };
 };
@@ -109,7 +116,8 @@ export const agentKindsOf = async (flowsDir: string): Promise<AgentKind[]> => {
 };
 
 /**
- * Copies the skill folder `name` of `from` into every folder of `targets`,
+ * Copies the skill folder `name` of `from` (the project's skills folder,
+ * or the package's for a packaged entry) into every folder of `targets`,
  * dropping the flag lines of a model-invocable entry. A folder already
  * there is replaced whole, so no file of an older copy stays behind; init
  * reaches this only with `--force` for such a folder.
@@ -148,7 +156,7 @@ export const setupChecklist = (project: string, served?: Served, has: (file: str
     ...(has(CHECKLIST_FILES.checks) ? [`${join(project, CHECKLIST_FILES.checks)}: fill CHECKS (until then every verify passes with a WARN in the log)`] : []),
     `${join(project, "sous.yaml")}: tracker, baseBranch, branch template, lifecycle; engine: names the engines these definitions run on`,
     `${join(project, "flows")}/*.yaml: agent models and allowedLabels; create the labels on the tracker (type:task, type:bug, type:feature)`,
-    ...(has(CHECKLIST_FILES.plan) ? [`${join(project, CHECKLIST_FILES.plan)}: follow its ADAPT notes; it speaks to the tracker through ${join(project, "trackers", "<tracker>.md")} and writes the shapes in ${join(project, "templates")}/`] : []),
+    ...(has(CHECKLIST_FILES.plan) ? [`${join(project, CHECKLIST_FILES.plan)}: follow its ADAPT notes; it speaks to the tracker through sous issue and writes the shapes in ${join(project, "templates")}/`] : []),
     served === undefined
       ? `cd ${project} && ./sous validate && npx vitest run; then ./sous run <issue> --flow bench as a smoke test`
       : `SOUS_ROOT=${project} sous validate; then, in the home repository, sous run ${served.name}#<issue> --flow bench as a smoke test`,
@@ -253,6 +261,9 @@ export const bundledStartersDir = (): string => {
   return join(pkg, "starter");
 };
 
+/** The skills the engine ships, one folder each: `<package>/skills`, the second place an INSTALL entry is looked for. */
+export const packageSkillsDir = (): string => join(bundledStartersDir(), "..", "skills");
+
 /** The bundled starter `sous init` copies without `--starter`. */
 export const DEFAULT_STARTER = "default";
 
@@ -300,6 +311,8 @@ export type InitDeps = {
   cwd?: string;
   /** Replaces the folder of the bundled starters; tests point it at a temp folder. */
   starters?: string;
+  /** Replaces the package's skills folder; tests point it at a temp folder. */
+  packageSkills?: string;
   exec?: Exec;
   /** The version `engine:` is written for; the running engine's unless a test sets it. */
   engineVersion?: string;
@@ -337,7 +350,8 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   }
   const skillsDir = settingOf(starterText, "skillsDir");
   const installFile = join(starter, skillsDir, INSTALL_FILE);
-  const install = existsSync(installFile) ? parseInstall(await readFile(installFile, "utf8"), installFile, join(starter, skillsDir)) : undefined;
+  const packageSkills = deps.packageSkills ?? packageSkillsDir();
+  const install = existsSync(installFile) ? parseInstall(await readFile(installFile, "utf8"), installFile, join(starter, skillsDir), packageSkills) : undefined;
   if (install !== undefined && "errors" in install) {
     for (const line of install.errors) err(`sous init: ${line}`);
     return 2;
@@ -372,7 +386,7 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   if (install === undefined) out(`init: no ${join(skillsDir, INSTALL_FILE)} in the starter; installed no skill`);
   else if (install.entries.length > 0) {
     // From the copied .sous/: the project's own list and folders are what a re-run of init would read.
-    for (const entry of install.entries) await installSkill(entry, join(target, skillsDir), folders);
+    for (const entry of install.entries) await installSkill(entry, entry.packaged ? packageSkills : join(target, skillsDir), folders);
     out(`init: installed ${install.entries.map((e) => e.name).join(", ")} in ${folders.join(" and ")}`);
   }
 

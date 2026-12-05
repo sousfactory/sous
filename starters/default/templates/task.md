@@ -17,9 +17,10 @@ the criteria live in the bead's own field. Copy the sections, not this
 comment.
 
 Beside the body, an issue of a shared tracker carries the label
-`repo:<name>`, the repository it runs in; /sous-plan sets it at GO (the
-sheet's **set the repo label**). On a repository's own tracker the issue
-carries none.
+`repo:<name>`, the repository it runs in: `sous issue create` sets it on
+an issue it makes, and /sous-plan sets it at GO on an existing one
+(**set the repo label**). On a repository's own tracker the issue carries
+none.
 
 The run phase hands the body to the implement and review steps verbatim,
 so `## Acceptance criteria` is their definition of done; the `plan` step

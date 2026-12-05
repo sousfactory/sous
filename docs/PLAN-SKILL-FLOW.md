@@ -3,8 +3,8 @@
 One pass of `/sous-plan [#id]` with every case. The numbered boxes are the
 steps of `starters/default/prompts/plan.md`, so the diagram and the prompt
 change together. The tracker verbs in the prompt (**read the issue**,
-**create a child**, …) are defined per tracker in
-`starters/default/trackers/<tracker>.md`.
+**create a child**, …) are `sous issue` commands, defined once in the
+prompt's inputs and the same on every tracker.
 
 ```mermaid
 flowchart TD
@@ -26,7 +26,7 @@ flowchart TD
   B0{"2. preconditions"} -- "issue closed" --> X1["stop: issue is closed"]:::stop
   B0 -- "is a child" --> X2["stop: plan through the parent"]:::stop
   B0 -- "checkout not on base or dirty" --> X3["stop: checkout on base, clean tree"]:::stop
-  B0 -- ok --> C0{"3. run state from labels and local worktree"}
+  B0 -- ok --> C0{"3. run state from labels, the run record (sous status --json) and local worktree"}
 
   C0 -- "prefix:running" --> X4["stop: a run is in progress; block it or wait"]:::stop
   C0 -- "prefix:blocked, no worktree here" --> X5["stop: blocked on another machine; amend there"]:::stop
@@ -76,7 +76,7 @@ flowchart TD
   L0 -- "worktree" --> L2["9. add the same paths in the worktree; commit on the branch; no push"]:::write
   L1 --> R0
   L2 --> R0
-  R0["9. on a shared tracker, set the repo label: one repo:name on the issue and every child, created when missing; none on an unshared one; the repository's own name, or the repos: entry chosen in step 1"]:::write --> P0
+  R0["9. on a shared tracker, set the repo label where sous issue create and child did not: one repo:name on the issue and every child; none on an unshared one; the repository's own name, or the repos: entry chosen in step 1"]:::write --> P0
   P0{"10. second gate: may the work start now? (recommend yes)"}:::gate
   P0 -- yes --> P1["10. set ready on the issue only, never on children; created when missing"]:::write
   P0 -- "no: set nothing" --> M0
@@ -116,13 +116,22 @@ commit, orange ones are the gates.
 
 ## Where the tracker comes in
 
-The prompt names a verb; the sheet says the command. Every sheet defines the
-same eleven verbs (read the issue, parent of the issue, list the children,
-create the issue, set the kind, update the body, create a child, add a
-blocker, set the acceptance criteria, set the repo label, set ready) and four conventions: how the issue is
-written in text (`REF`), where the kind lives, which state labels the run
-phase sets, and how a child's parent and blockers are expressed. The shapes
-themselves are `starters/default/templates/`: `spec.md` and
-`spec-amendment.md` for step 7, `child.md` and `task.md` for step 8, with
-the parsing contract of the trackers in their comments. A tracker module of
-a project gets a sheet beside it with the same headings.
+The prompt names a verb; its inputs say the `sous issue` command, which
+runs against the tracker `.sous/sous.yaml` configures, so one prompt plans
+on `github`, `beads`, `local` and a project's own adapter alike:
+
+| Verb | Command |
+| --- | --- |
+| read the issue, parent of the issue, list the children | `sous issue view <issue>` (ref, title, state, kind, labels, parent, children, open blockers, comments, body) |
+| create the issue | `sous issue create --title <t> --kind <kind> --body-file <f>` |
+| set the kind | `sous issue edit <issue> --kind <kind>` |
+| update the body, set the acceptance criteria | `sous issue edit <issue> --body-file <f>` |
+| create a child, add a blocker | `sous issue child <parent> --title <t> --body-file <f> --blocked-by <issue>…`; on an existing child `sous issue edit <child> --blocked-by <issue>…` |
+| set the repo label | `sous issue label <issue> --add repo:<name> --remove repo:<other>` |
+| set ready | `sous issue ready <issue>` |
+
+`REF` is the ref `sous issue view` prints. A child's parent and blockers
+are tracker data, never body sections. The shapes themselves are
+`starters/default/templates/`: `spec.md` and `spec-amendment.md` for
+step 7, `child.md` and `task.md` (`## What to build` and `## Acceptance
+criteria`) for step 8.

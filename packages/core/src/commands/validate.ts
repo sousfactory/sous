@@ -12,7 +12,7 @@ import { loadTracker } from "../tracker.js";
 import { messageOf } from "../config/schema.js";
 import { homedir } from "node:os";
 import { PROVIDERS } from "../adapters/agent.js";
-import { agentKindsOf, INSTALL_FILE, parseInstall } from "./init.js";
+import { agentKindsOf, INSTALL_FILE, packageSkillsDir, parseInstall } from "./init.js";
 
 export type ValidateDeps = {
   root: string;
@@ -22,6 +22,8 @@ export type ValidateDeps = {
   engineVersion?: string;
   /** The home directory whose `.claude/skills/` may shadow an installed skill; `os.homedir()` by default. */
   homeDir?: string;
+  /** The package's skills folder, where an INSTALL entry the project has no folder for resolves; tests point it at a temp folder. */
+  packageSkills?: string;
 };
 
 export const USAGE = "usage: sous validate";
@@ -116,13 +118,14 @@ const checkModuleType = (root: string): ValidationError | undefined => {
 };
 
 /**
- * Warnings on the skills `skills/INSTALL` lists, as `init` installs them:
- * a personal copy under the home's `.claude/skills/` that Claude Code
+ * Warnings on the skills `skills/INSTALL` lists, each resolved as `init`
+ * resolves it (the project's folder first, `packageSkills` second): a
+ * personal copy under the home's `.claude/skills/` that Claude Code
  * prefers over the project's, and a listed skill missing from the skills
  * folder of an agent kind the flows name. No list, no warning; an
  * unreadable `sous.yaml` is `validateProject`'s to report.
  */
-const checkSkills = async (root: string, home: string): Promise<string[]> => {
+const checkSkills = async (root: string, home: string, packageSkills: string): Promise<string[]> => {
   let settings;
   try {
     settings = loadSettings(join(root, SETTINGS_FILE));
@@ -132,7 +135,7 @@ const checkSkills = async (root: string, home: string): Promise<string[]> => {
   const skills = resolve(root, settings.skillsDir);
   const file = join(skills, INSTALL_FILE);
   if (!existsSync(file)) return [];
-  const install = parseInstall(readFileSync(file, "utf8"), relative(root, file), skills);
+  const install = parseInstall(readFileSync(file, "utf8"), relative(root, file), skills, packageSkills);
   if ("errors" in install) return install.errors.map((line) => `warning: ${line}`);
   const repoRoot = repoRootOf(root);
   const warnings: string[] = [];
@@ -164,7 +167,7 @@ export const validateCommand = async (args: readonly string[], deps: ValidateDep
   const moduleType = checkModuleType(deps.root);
   if (moduleType !== undefined) report.errors.push(moduleType);
   for (const e of report.errors) deps.err(formatError(deps.root, e));
-  for (const warning of await checkSkills(deps.root, deps.homeDir ?? homedir())) deps.out(warning);
+  for (const warning of await checkSkills(deps.root, deps.homeDir ?? homedir(), deps.packageSkills ?? packageSkillsDir())) deps.out(warning);
   if (report.note !== undefined) deps.out(`note: ${report.note}`);
   if (report.errors.length > 0) {
     deps.err(`${report.errors.length} error(s)`);

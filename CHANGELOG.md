@@ -7,6 +7,63 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ## Unreleased
 
+### Breaking
+
+- **The `Tracker` port gains the authoring verbs and `Issue` a kind.**
+  `create`, `createChild`, `setKind`, `setBody`, `addLabel`,
+  `removeLabel`, `setBlockers` and `comments` join the port, and `Issue`
+  carries an optional `kind` (`feature`, `task` or `bug`). A tracker
+  module that lacks one of them fails `sous validate` and `sous run`,
+  naming each missing method; add them (chapter 10 of the manual has the
+  template). The built-in `github`, `beads` and `local` trackers
+  implement them all. On `beads` a kind is the bead's issue type (a
+  feature an epic), a child is a task made with `bd create --parent`,
+  its blockers `blocks` dependencies, and `comments` reads the comment
+  file the run writes.
+- **GitHub blockers are native issue dependencies; `## Blocked by` is no
+  longer read.** The `github` tracker's `blockers()` reads the issue's
+  "blocked by" dependencies, and `createChild` and `setBlockers` write
+  them; a blocker named only under a `## Blocked by` heading in the body
+  no longer holds the issue back. Record it as a dependency on the issue
+  page (or with `setBlockers`). No adapter reads the section any more:
+  `beads` and `local` no longer refuse an `owner/repo#n` written there.
+  `parseBlockedBy` is gone, also from `sous-factory`'s GitHub adapter
+  module.
+- **`fakeTracker`'s record of comments is `posted`.** The port's
+  `comments(id)` took the name: a step test that read
+  `tracker.comments` reads `tracker.posted`, same shape. The fake also
+  takes blockers as data (`fakeTracker({ blockers: { "14": ["12"] } })`,
+  `blockedBy`, `setBlockers`) and only so: a body's `## Blocked by`
+  section is not read, so a step test that wrote blockers into a body
+  sets them through the `blockers` option. `issue()`'s default body no
+  longer carries the section. It implements the new verbs in memory.
+- **`sous-run` ships in the engine package; the starters carry no copy.**
+  `sous init` resolves each `skills/INSTALL` entry to the starter's own
+  `skills/<name>` first and to the package's skill of that name second,
+  so both starters keep the `sous-run` line and init installs the
+  package's copy (a starter overrides it with a folder of that name); an
+  entry neither holds still stops init before it writes, and `sous
+  validate` resolves entries the same way. The skill reads an issue with
+  `sous issue view --json` and sets ready with `sous issue ready` instead
+  of a tracker sheet's verbs. A project's `.sous/skills/sous-run/` from an
+  earlier init keeps winning; delete it to take the engine's, and re-run
+  `sous init --force` (or copy the package's `skills/sous-run/` into
+  `.claude/skills/` by hand) to install it.
+- **The tracker sheets are gone; the plan prompt runs `sous issue`.**
+  Neither starter ships `trackers/` any more. `prompts/plan.md` keeps its
+  bold verbs (**read the issue**, **create a child**, **set ready**, …)
+  and defines each, once in its inputs, as the `sous issue` command that
+  does it, so it runs no `gh` or `bd` command of its own and plans the
+  same on every tracker; the repo-label step at GO now covers only an
+  existing issue, since `create` and `child` label what they make. A
+  child's body (`templates/child.md`) is `## What to build` and
+  `## Acceptance criteria` only: the parent and the blockers go to
+  `sous issue child` and `--blocked-by`. A project upgrading copies
+  `prompts/plan.md` and `templates/` from the starter and deletes
+  `.sous/trackers/*.md`; a tracker module needs no prose twin, only the
+  port's methods (manual how-to 18, now "Write an adapter"), and
+  `/sous-setup` asks for none.
+
 ### Changed
 
 - **`sous init` installs the skills `skills/INSTALL` lists, not just
@@ -64,11 +121,23 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Added
 
+- **`sous issue view | create | child | edit | label | ready`.** The
+  configured tracker as one command family, for a planning session or a
+  skill that cannot call the engine's adapters. `view` prints ref, title,
+  state, kind, labels, parent, children, open blockers, comments and the
+  body (`--json`: the same as one object); `create` and `child` print the
+  new ref alone; `edit` replaces only what its flags name; `label` adds
+  and removes labels; `ready` sets `<labels>:ready`. A body comes from
+  `--body-file <f>` or stdin (`-`). `<issue>` takes the forms `sous run`
+  takes, in a single repository and in a home, where `create` needs
+  `--repo <name>`. Every input is checked before anything is written.
+  Works on the `github`, `beads` and `local` trackers.
 - **A minimal bundled starter: `sous init --starter minimal`.** It copies
   the `bench` flow with its module step `hello-world` and agent step
-  `tell-a-joke`, the `sous-run` skill, the tracker sheets, the test harness
-  and a README on adding a step and a flow: the start for writing your own
-  flows, with no plan prompt, templates or vendored skills. `--starter`
+  `tell-a-joke`, a `skills/INSTALL` naming the package's `sous-run`, the
+  test harness and a README on adding a step and a flow: the start for
+  writing your own flows, with no plan prompt, templates or vendored
+  skills. `--starter`
   now takes a bundled starter's name (`default`, `minimal`) or a folder; a
   name that is not bundled is refused with the bundled ones. The package
   carries the starters as `starter/default` and `starter/minimal`; `sous

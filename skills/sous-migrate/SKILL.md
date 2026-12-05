@@ -82,6 +82,13 @@ Sort each phase, and each rule inside it, into exactly one row:
 | stop on failure, resume after an interruption, a final summary of the run | the engine already does this (§6.2, §11, `sous status`); not ported, say so |
 | anything else | "not ported", with the reason |
 
+Tracker calls in the skill (`gh issue`, `bd`, a tracker's API) map onto
+the port: a module step or a `prepare` uses `ctx.tracker`, a prompt step's
+agent runs `sous issue`; neither runs a tracker's own CLI. When the
+project's tracker is a module that lacks a method the port needs, point
+the human at the manual's how-to 18, "Write an adapter"
+(<https://github.com/sousfactory/sous/blob/main/docs/manual.md#18-write-an-adapter>).
+
 Then decide the granularity. The port has two passes; this skill writes
 only the first.
 

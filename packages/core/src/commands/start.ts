@@ -15,6 +15,7 @@ import type { Tracker } from "../ports/tracker.js";
 import { repoRootOf } from "../root.js";
 import { lookupOf } from "../lookup.js";
 import { loadTracker } from "../tracker.js";
+import { issueCommand } from "./issue.js";
 import { homeRunCommand, isHomeRepository, runChildInTerminal } from "./homerun.js";
 import { confirmOnStdin, runCommand, runEngineRefusal } from "./run.js";
 import { engineCommandOf, spawnChild, watchCommand, watchEngineRefusal, watchReposOf } from "./watch.js";
@@ -69,4 +70,22 @@ export const startWatch = async (args: readonly string[], deps: StartDeps): Prom
   }
   await useRunningEngine();
   return watchCommand(args, { root, ...(await watchReposOf(root, undefined, engineVersion)), engine: engineCommandOf(deps.cliFile), spawn: spawnChild, engineVersion, out, err });
+};
+
+/** All of stdin as text, for a body given as `--body-file -`. */
+const readStdin = async (): Promise<string> => {
+  const chunks: Buffer[] = [];
+  for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
+  return Buffer.concat(chunks).toString("utf8");
+};
+
+/** `sous issue`: its own engine gate first, then the lookup `sous run` finds issues with, a tracker module loaded on the running engine. */
+export const startIssue = (args: readonly string[], deps: Omit<StartDeps, "cliFile">): Promise<number> => {
+  const { root, out, err } = deps;
+  const engineVersion = deps.engineVersion ?? ENGINE_VERSION;
+  const lookup = async (only?: string) => {
+    await useRunningEngine();
+    return lookupOf(root, undefined, engineVersion, only);
+  };
+  return issueCommand(args, { root, lookup, readStdin, engineVersion, out, err });
 };

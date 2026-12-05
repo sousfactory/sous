@@ -1,4 +1,3 @@
-import { parseBlockedBy } from "../../src/adapters/github.js";
 import { byId, IssueNotFoundError, matchesList, stateLabels, swapStateLabel, type Tracker, type Issue } from "../../src/ports/tracker.js";
 
 export type FakeTracker = Tracker & {
@@ -6,7 +5,10 @@ export type FakeTracker = Tracker & {
   readonly issues: Map<string, Issue>;
   /** Parent id -> sub-issue ids, in pick order. */
   readonly subIssues: Map<string, string[]>;
-  readonly comments: { issue: string; body: string }[];
+  /** Issue id -> the ids that must close before it may start, open or closed; tests may read and edit it. */
+  readonly blockedBy: Map<string, string[]>;
+  /** Every comment written, in order; `comments(id)` reads one issue's back with their time. */
+  readonly posted: { issue: string; body: string }[];
   /** Every `claim`, in order. */
   readonly claims: { issue: string; branch: string }[];
 };
@@ -14,14 +16,18 @@ export type FakeTracker = Tracker & {
 export type FakeTrackerOptions = {
   issues?: Issue[];
   subIssues?: Record<string, string[]>;
+  /** Issue id -> blocker ids, open or closed; an issue not named here has none. */
+  blockers?: Record<string, string[]>;
   labelPrefix?: string;
+  /** The time a comment is recorded at; the wall clock unless given. */
+  clock?: () => Date;
 };
 
 /** An issue written GitHub-style: `ref` is `#<id>` unless given. */
 export const issue = (overrides: Partial<Issue> & { id: string }): Issue => ({
   ref: `#${overrides.id}`,
   title: `Issue #${overrides.id}`,
-  body: "## Acceptance criteria\n- [ ] works\n\n## Blocked by\nNone\n",
+  body: "## Acceptance criteria\n- [ ] works\n",
   state: "open",
   labels: [],
   ...overrides,
@@ -30,8 +36,11 @@ export const issue = (overrides: Partial<Issue> & { id: string }): Issue => ({
 export const fakeTracker = (options: FakeTrackerOptions = {}): FakeTracker => {
   const issues = new Map((options.issues ?? []).map((i) => [i.id, i]));
   const subIssues = new Map(Object.entries(options.subIssues ?? {}));
-  const comments: FakeTracker["comments"] = [];
+  const blockedBy = new Map(Object.entries(options.blockers ?? {}));
+  const posted: FakeTracker["posted"] = [];
+  const postedAt: string[] = [];
   const claims: FakeTracker["claims"] = [];
+  const clock = options.clock ?? (() => new Date());
   const { running, blocked } = stateLabels(options.labelPrefix ?? "sous");
 
   const get = (id: string): Issue => {
@@ -39,19 +48,25 @@ export const fakeTracker = (options: FakeTrackerOptions = {}): FakeTracker => {
     if (found === undefined) throw new IssueNotFoundError(`fakeTracker: no issue ${id}`);
     return found;
   };
+  const update = (id: string, change: Partial<Issue>): void => {
+    issues.set(id, { ...get(id), ...change });
+  };
   const setStateLabel = async (id: string, label: string): Promise<void> => {
-    const current = get(id);
-    issues.set(id, { ...current, labels: swapStateLabel(current.labels, label).labels });
+    update(id, { labels: swapStateLabel(get(id).labels, label).labels });
   };
   const comment = async (id: string, body: string): Promise<void> => {
     get(id);
-    comments.push({ issue: id, body });
+    posted.push({ issue: id, body });
+    postedAt.push(clock().toISOString());
   };
+  /** One past the highest integer id held, as a tracker numbering its issues would hand out. */
+  const nextId = (): string => String(Math.max(0, ...[...issues.keys()].filter((id) => /^\d+$/.test(id)).map(Number)) + 1);
 
   return {
     issues,
     subIssues,
-    comments,
+    blockedBy,
+    posted,
     claims,
     async getIssue(id) {
       return { ...get(id), labels: [...get(id).labels] };
@@ -64,9 +79,11 @@ export const fakeTracker = (options: FakeTrackerOptions = {}): FakeTracker => {
       for (const [parent, children] of subIssues) if (children.includes(id)) return parent;
       return undefined;
     },
-    /** GitHub-style: the body's `## Blocked by` ids, minus the ones closed here; an unknown blocker counts as open. */
+    /** The blockers set as data, minus the ones closed here; an unknown blocker counts as open. */
     async blockers(id) {
-      return parseBlockedBy(get(id).body).filter((b) => issues.get(b)?.state !== "closed");
+      get(id);
+      const listed = blockedBy.get(id) ?? [];
+      return listed.filter((b) => issues.get(b)?.state !== "closed");
     },
     async claim(id, { branch }) {
       claims.push({ issue: id, branch });
@@ -78,7 +95,7 @@ export const fakeTracker = (options: FakeTrackerOptions = {}): FakeTracker => {
     },
     async close(id, text) {
       if (text !== undefined) await comment(id, text);
-      issues.set(id, { ...get(id), state: "closed" });
+      update(id, { state: "closed" });
     },
     setStateLabel,
     comment,
@@ -91,6 +108,40 @@ export const fakeTracker = (options: FakeTrackerOptions = {}): FakeTracker => {
         .filter((i) => matchesList(i, labels))
         .sort(byId)
         .map((i) => ({ ...i, labels: [...i.labels] }));
+    },
+    async create({ title, body, kind }) {
+      const id = nextId();
+      issues.set(id, { id, ref: `#${id}`, title, body, labels: [], state: "open", kind });
+      return id;
+    },
+    async createChild(parent, { title, body, blockedBy: blockers }) {
+      get(parent);
+      const id = nextId();
+      issues.set(id, { id, ref: `#${id}`, title, body, labels: [], state: "open", kind: "task" });
+      subIssues.set(parent, [...(subIssues.get(parent) ?? []), id]);
+      blockedBy.set(id, [...blockers]);
+      return id;
+    },
+    async setKind(id, kind) {
+      update(id, { kind });
+    },
+    async setBody(id, body) {
+      update(id, { body });
+    },
+    async addLabel(id, label) {
+      const { labels } = get(id);
+      if (!labels.includes(label)) update(id, { labels: [...labels, label] });
+    },
+    async removeLabel(id, label) {
+      update(id, { labels: get(id).labels.filter((l) => l !== label) });
+    },
+    async setBlockers(id, ids) {
+      get(id);
+      blockedBy.set(id, [...ids]);
+    },
+    async comments(id) {
+      get(id);
+      return posted.flatMap((c, i) => (c.issue === id ? [{ at: postedAt[i]!, body: c.body }] : []));
     },
   };
 };

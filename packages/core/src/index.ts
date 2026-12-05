@@ -15,6 +15,7 @@ export { validateProject, type ProjectReport, type ValidationError } from "./con
 export { renderGraph } from "./commands/graph.js";
 export { SousError } from "./exec/errors.js";
 export { ISSUE_NOT_FOUND, IssueNotFoundError, isIssueNotFound } from "./ports/tracker.js";
+export type { IssueComment, NewChild, NewIssue } from "./ports/tracker.js";
 export { isOutput } from "./session/events.js";
 export type { TrackerEnv, TrackerFactory } from "./tracker.js";
 export { existingSpecDirName, specDirName } from "./session/paths.js";
@@ -59,7 +60,18 @@ export type StepsScope = Record<string, StepRecord | undefined>;
  * (`96` on GitHub, `proj-a.1` in bd) and names the run everywhere; `ref` is
  * how the tracker writes it in text (`#96`), for messages and commits.
  */
-export type Issue = { id: string; ref: string; title: string; body: string; labels: string[] };
+export type Issue = {
+  id: string;
+  ref: string;
+  title: string;
+  body: string;
+  labels: string[];
+  /** What the tracker records the issue as; absent when it records none of the three. */
+  kind?: IssueKind;
+};
+
+/** The kinds an issue can be created as: a feature is planned into children, a task or a bug is built as it is. */
+export type IssueKind = "feature" | "task" | "bug";
 
 /** The item being worked on: the run's issue, or a sub-issue a step put on the bench. */
 export type Work = { id: string; ref: string; title: string; body: string };

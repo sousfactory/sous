@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
-import { bundledStartersDir, defaultStarterDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, trackerBlock } from "../../src/commands/init.js";
+import { bundledStartersDir, defaultStarterDir, packageSkillsDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, trackerBlock } from "../../src/commands/init.js";
 import { loadSettings } from "../../src/config/settings.js";
 import { homeRunCommand, type RunChild } from "../../src/commands/homerun.js";
 import { runEngineRefusal } from "../../src/commands/run.js";
@@ -34,14 +34,14 @@ const PLAN = "---\nname: sous-plan\ndisable-model-invocation: true\n---\n# plan\
 /**
  * A starter with the fixture project's flows and steps (one claude and one
  * codex agent), skills listed in `skills/INSTALL` and one left out, and
- * leftovers a copy must skip.
+ * leftovers a copy must skip. It lists `sous-run` without a folder of that
+ * name, so init takes the package's (`packageSkillsOf`).
  */
 const starterOf = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "sous-starter-"));
   await cp(fixture("project"), dir, { recursive: true });
   const files: [string, string][] = [
     ["sous-plan/SKILL.md", PLAN],
-    ["sous-run/SKILL.md", "# run\n"],
     ["implement/SKILL.md", FLAGGED],
     ["implement/agents/openai.yaml", OPENAI_YAML],
     ["tdd/SKILL.md", "# tdd\n"],
@@ -63,6 +63,14 @@ const starterOf = async (): Promise<string> => {
   return dir;
 };
 
+/** A package skills folder holding `sous-run`, as the engine ships it. */
+const packageSkillsOf = async (): Promise<string> => {
+  const dir = await mkdtemp(join(tmpdir(), "sous-package-skills-"));
+  await mkdir(join(dir, "sous-run"), { recursive: true });
+  await writeFile(join(dir, "sous-run", "SKILL.md"), "# run\n", "utf8");
+  return dir;
+};
+
 /** A checkout whose origin is `origin` (none when `null`); records every command but `git remote`. */
 const setup = async (origin: string | null = "git@github.com:acme/web.git") => {
   const repoRoot = await mkdtemp(join(tmpdir(), "sous-repo-"));
@@ -73,7 +81,8 @@ const setup = async (origin: string | null = "git@github.com:acme/web.git") => {
     return ok;
   };
   const lines = io();
-  return { repoRoot, calls, exec, ...lines, deps: { repoRoot, exec, engineVersion: "0.9.0", ...lines.deps } };
+  const packageSkills = await packageSkillsOf();
+  return { repoRoot, calls, exec, packageSkills, ...lines, deps: { repoRoot, exec, engineVersion: "0.9.0", packageSkills, ...lines.deps } };
 };
 
 describe("parseInitArgs", () => {
@@ -89,6 +98,7 @@ describe("parseInitArgs", () => {
 
   it("looks for the bundled starters next to the package, the default among them", () => {
     expect(bundledStartersDir()).toMatch(/packages\/core\/starter$/);
+    expect(packageSkillsDir()).toMatch(/packages\/core\/skills$/);
     expect(defaultStarterDir()).toMatch(/packages\/core\/starter\/default$/);
   });
 });
@@ -105,7 +115,8 @@ describe("setupChecklist", () => {
     expect(lines[3]).toContain(".sous/flows/*.yaml: agent models and allowedLabels");
     expect(lines[3]).toContain("type:task, type:bug, type:feature");
     expect(lines[4]).toContain(".sous/prompts/plan.md: follow its ADAPT notes");
-    expect(lines[4]).toContain("trackers/<tracker>.md");
+    expect(lines[4]).toContain("it speaks to the tracker through sous issue");
+    expect(lines[4]).not.toMatch(/trackers\/|\bsheet/);
     expect(lines[5]).toContain("cd .sous && ./sous validate && npx vitest run");
     expect(lines[5]).toContain("./sous run <issue> --flow bench");
   });
@@ -192,8 +203,40 @@ describe("initCommand: the skills of skills/INSTALL", () => {
     await writeFile(join(starter, "skills", "INSTALL"), "tdd\nretrospective model-invocable\n", "utf8");
     const s = await setup();
     expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(2);
-    expect(s.err).toEqual([`sous init: ${join(starter, "skills", "INSTALL")}:2: "retrospective model-invocable" names no folder of ${join(starter, "skills")}`]);
+    expect(s.err).toEqual([`sous init: ${join(starter, "skills", "INSTALL")}:2: "retrospective model-invocable" names no folder of ${join(starter, "skills")} or ${s.packageSkills}`]);
     expect(await tree(s.repoRoot)).toEqual([]);
+  });
+
+  it("installs the package's copy of an entry the starter has no folder for, and copies no skill of the package into .sous/", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const s = await setup();
+    await writeFile(join(s.packageSkills, "sous-run", "notes.md"), "# notes\n", "utf8");
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(join(s.repoRoot, ".claude", "skills", "sous-run"))).toEqual(["SKILL.md", "notes.md"]);
+    expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), "utf8")).toBe("# run\n");
+    expect(existsSync(join(s.repoRoot, ".sous", "skills", "sous-run"))).toBe(false);
+  });
+
+  it("installs the starter's folder over the package's skill of the same name", async () => {
+    const starter = await claudeOnly(await starterOf());
+    await mkdir(join(starter, "skills", "sous-run"), { recursive: true });
+    await writeFile(join(starter, "skills", "sous-run", "SKILL.md"), "# our run\n", "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(join(s.repoRoot, ".claude", "skills", "sous-run"))).toEqual(["SKILL.md"]);
+    expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), "utf8")).toBe("# our run\n");
+  });
+
+  it("refuses a package skill the repository already has, as any listed skill; --force replaces it", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const s = await setup();
+    const own = join(s.repoRoot, ".claude", "skills", "sous-run");
+    await mkdir(own, { recursive: true });
+    await writeFile(join(own, "SKILL.md"), "# our own run\n", "utf8");
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(1);
+    expect(s.err).toEqual([`sous init: ${own} exists; pass --force to replace it with the listed skill`]);
+    expect(await initCommand(["--no-install", "--force", "--starter", starter], s.deps)).toBe(0);
+    expect(await readFile(join(own, "SKILL.md"), "utf8")).toBe("# run\n");
   });
 
   it("refuses a skill folder the repository already has, naming it, before anything is written; --force replaces it whole", async () => {

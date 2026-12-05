@@ -53,7 +53,7 @@ const TRACKER = "tracker: { type: local, dir: issues, shared: false, labels: sou
 /** The running engine's CLI, as `sous watch` is handed it. */
 const ENGINE = ["/usr/bin/node", "/engine/cli.js"];
 
-const ready = (id: string, labels: string[] = ["type:task"], body?: string): Issue => issue({ id, labels: [...labels, "sous:ready"], ...(body !== undefined ? { body } : {}) });
+const ready = (id: string, labels: string[] = ["type:task"]): Issue => issue({ id, labels: [...labels, "sous:ready"] });
 
 /** Lets the promise callbacks queued by an exit run. */
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
@@ -179,7 +179,8 @@ describe("sous watch", () => {
   });
 
   it("skips an issue with an open blocker, an unknown kind, an ambiguous kind or its own live lock, saying so once", async () => {
-    seed(issue({ id: "5" }), ready("8", ["type:task"], "## Blocked by\n- #5\n"), ready("9", ["type:epic"]), ready("10", ["type:task", "type:feature"]));
+    seed(issue({ id: "5" }), ready("8"), ready("9", ["type:epic"]), ready("10", ["type:task", "type:feature"]));
+    await tracker.setBlockers("8", ["5"]);
     alive.add(4242);
     await holdLock("11", 4242);
     seed(ready("11"));
@@ -204,7 +205,7 @@ describe("sous watch", () => {
   });
 
   it("reports a blocker the tracker cannot follow once and skips the issue", async () => {
-    seed(ready("8", ["type:task"], "## Blocked by\n- acme/api#4\n"));
+    seed(ready("8"));
     tracker.blockers = async () => {
       throw new Error("local issues: blocker acme/api#4 names an issue in another repository");
     };
@@ -290,7 +291,7 @@ describe("sous watch", () => {
     spawned.children[0]?.exit({ code: 1, stderr: "boom\n" });
     await watcher.idle();
     expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
-    expect(tracker.comments).toEqual([{ issue: "7", body: expect.stringContaining(join(".sous", "logs", "7")) }]);
+    expect(tracker.posted).toEqual([{ issue: "7", body: expect.stringContaining(join(".sous", "logs", "7")) }]);
     expect(out.at(-1)).toBe("#7: crashed again; set sous:blocked, logs in .sous/logs/7");
 
   });
@@ -366,7 +367,7 @@ describe("sous watch", () => {
     tracker.issues.set("7", issue({ id: "7", labels: ["type:task", "sous:blocked"] }));
     spawned.children[0]?.exit({ code: 1 });
     await watcher.idle();
-    expect(tracker.comments).toEqual([]);
+    expect(tracker.posted).toEqual([]);
   });
 
   it("--once makes one pass, waits for the run it started, and exits 0", async () => {

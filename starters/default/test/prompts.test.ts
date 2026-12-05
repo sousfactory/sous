@@ -143,13 +143,26 @@ describe("the check-issue prompt", () => {
 });
 
 const plan = readFileSync(join(root, "prompts", "plan.md"), "utf8");
-const sheet = (tracker: string): string => readFileSync(join(root, "trackers", `${tracker}.md`), "utf8");
-
-/** The one plan prompt; `REF` stands for the issue as the tracker sheet writes it in text. */
+/** The one plan prompt; `REF` stands for the issue as `sous issue view` writes it in text. */
 const PLANS: [string, string, string][] = [["plan.md", plan, "REF"]];
 
-/** The verbs the plan prompt uses in bold; every tracker sheet defines each of them. */
-const TRACKER_VERBS = ["Read the issue", "Parent of the issue", "List the children", "Create the issue", "Set the kind", "Update the body", "Create a child", "Add a blocker", "Set the acceptance criteria", "Set the repo label", "Set ready"];
+/** The verbs the plan prompt uses in bold, each defined in its inputs section by the `sous issue` command that does it. */
+const TRACKER_VERBS: [string, string][] = [
+  ["Read the issue", "sous issue view <issue>"],
+  ["Parent of the issue", "sous issue view"],
+  ["List the children", "sous issue view"],
+  ["Create the issue", "sous issue create --title"],
+  ["Set the kind", "sous issue edit <issue> --kind <kind>"],
+  ["Update the body", "sous issue edit <issue> --body-file"],
+  ["Create a child", "sous issue child <ISSUE> --title"],
+  ["Add a blocker", "--blocked-by"],
+  ["Set the acceptance criteria", "**update the body**"],
+  ["Set the repo label", "sous issue label <issue> --add repo:<name>"],
+  ["Set ready", "sous issue ready <ISSUE>"],
+];
+
+/** The retired prose file per tracker, by name or by path; the patterns do not match their own source. */
+const RETIRED = [/\bsheets?\b/i, /trackers\/[^\s`]*\.md/];
 
 /** The skills the plan prompt calls through the Skill tool, in its steps 6, 7 and 8. */
 const REQUIRED_SKILLS = ["grill-with-docs", "to-spec", "to-tickets"];
@@ -331,7 +344,7 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text).toContain("git -C <worktree> commit");
     expect(text).not.toMatch(/git -C <worktree> push/);
     expect(text).toContain("no `Co-Authored-By`");
-    expect(text).toContain("never run `./sous`");
+    expect(flat).toContain("never run any other `sous` command than `sous issue` and `sous status --json` (no `./sous run`");
     expect(text).toContain("./sous run <ISSUE>");
     expect(text).not.toContain("sous run <flow>");
     expect(text).not.toContain("`allowedLabels` include the");
@@ -347,6 +360,15 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text).toContain("never pushed");
   });
 
+  it("reads the run state from the run record too, so a tracker that sets no running label (bd claims instead) still refuses a live run", () => {
+    const step = flat.slice(flat.indexOf("## 3. Run state and target"), flat.indexOf("## 4. Mode"));
+    expect(step).toContain("`.sous/sous status --json`");
+    expect(step).toContain("a row for `ISSUE` with `state` `running` counts as `<labels>:running`");
+    expect(step).toContain("`blocked` as `<labels>:blocked`");
+    const rules = flat.slice(flat.indexOf("## 5. Ground rules"), flat.indexOf("## 6. Clarify"));
+    expect(rules).toContain("never run any other `sous` command than `sous issue` and `sous status --json`");
+  });
+
   it("reconciles existing children before drafting, and leaves without a commit when nothing changed", () => {
     expect(text).toContain("Reconcile the existing children");
     expect(text).toContain("`## What to build` unchanged");
@@ -355,15 +377,31 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text.indexOf("Reconcile the existing children")).toBeLessThan(text.indexOf("**Draft** tracer-bullet"));
   });
 
-  it("speaks to the tracker only through the sheet's verbs: no gh, bd or file commands of its own", () => {
-    expect(text).toContain(".sous/trackers/<type>.md");
-    expect(text).not.toContain("<tracker>.md");
-    for (const verb of TRACKER_VERBS) expect(text.toLowerCase(), `uses **${verb}**`).toContain(`**${verb.toLowerCase()}**`);
+  it("speaks to the tracker only through sous issue: every bold verb is a command in the inputs, no gh, bd or file commands of its own", () => {
+    const inputs = flat.slice(flat.indexOf("## Inputs"), flat.indexOf("## 1. The issue"));
+    for (const [verb, command] of TRACKER_VERBS) {
+      expect(text.toLowerCase(), `uses **${verb}**`).toContain(`**${verb.toLowerCase()}**`);
+      const definition = inputs.slice(inputs.indexOf(`- **${verb}:**`));
+      expect(inputs, `defines **${verb}**`).toContain(`- **${verb}:**`);
+      expect(definition.slice(0, definition.indexOf(" - **", 1)), `**${verb}** is ${command}`).toContain(command);
+    }
     expect(text).not.toMatch(/\bgh (issue|api|label)\b|\bbd (create|show|update|dep)\b|sub_issue/);
+    for (const pattern of RETIRED) expect(text).not.toMatch(pattern);
   });
 
-  it("reads the tracker: block of sous.yaml: tracker.type picks the sheet, tracker.labels is the label prefix", () => {
-    expect(flat).toContain("Read `tracker.type` from the `tracker:` block of `.sous/sous.yaml`");
+  it("runs sous issue through the project's wrapper with bodies from a file or stdin, and no other sous command", () => {
+    expect(flat).toContain("`.sous/sous issue <verb> …`");
+    expect(flat).toContain("`--body-file -`");
+    expect(flat).toContain("never run any other `sous` command");
+  });
+
+  it("leaves to the repo-label step only what create and child do not label themselves", () => {
+    const step = flat.slice(flat.indexOf("On a shared tracker, still after GO"), flat.indexOf("## 10. Second gate"));
+    expect(step).toContain("`create` and `child` already set it");
+    expect(step).toContain("an existing issue");
+  });
+
+  it("reads the tracker: block of sous.yaml: tracker.labels is the label prefix, tracker.shared the repo label", () => {
     expect(flat).toContain("`tracker.labels`, the state-label prefix (no default; `sous` in the starter), written `<labels>` below");
     expect(flat).not.toContain("unless changed), written");
     expect(flat).toContain("`tracker.shared`");
@@ -384,7 +422,7 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(flat.indexOf("**set the repo label**", gate)).toBeGreaterThan(gate);
     expect(flat).toContain("exactly one `repo:<name>` label");
     expect(flat).toContain("`name:` in `sous.yaml`, else the repository part of the `origin` remote, else the folder");
-    expect(flat).toContain("creating the label in the tracker when it is missing");
+    expect(flat).toContain("removing any other `repo:*` label");
   });
 
   it("in a home repository asks which repos: entry the work targets and works in that checkout only", () => {
@@ -411,7 +449,7 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
   it("sets the ready label only at the second gate: after GO and the repo label, one question recommending yes, on the issue and never on children", () => {
     const rules = flat.slice(flat.indexOf("## 5. Ground rules"), flat.indexOf("## 6. Clarify"));
     expect(rules).toContain("the run phase owns the state labels apart from `<labels>:ready` (`sous:ready`), which you set only on a yes at the second gate in step 10");
-    expect(rules).toContain("never run `./sous`");
+    expect(rules).toContain("never run any other `sous` command");
     expect(rules).not.toContain("Never set `<labels>:ready`");
     const go = flat.indexOf("ask for an explicit GO");
     const repoLabel = flat.indexOf("**set the repo label**", go);
@@ -448,91 +486,6 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
   });
 });
 
-describe.each(["github", "beads", "local"])("trackers/%s.md", (tracker) => {
-  const text = sheet(tracker);
-
-  it("defines REF, the kind, the state labels and the child shape", () => {
-    for (const heading of ["## Identity", "## Verbs", "## Child shape"]) expect(text).toContain(heading);
-    expect(text).toContain("**`REF`:**");
-    expect(text).toContain("**Kind:**");
-    expect(text).toContain("**State labels:**");
-    expect(text).toContain("<labels>:blocked");
-  });
-
-  it("defines every verb the plan prompt uses", () => {
-    for (const verb of TRACKER_VERBS) expect(text, `defines **${verb}**`).toContain(`- **${verb}:**`);
-  });
-
-  it("reads the tracker: block: the label prefix is tracker.labels, the repo label only on a shared tracker", () => {
-    const flatSheet = text.replace(/\s+/g, " ");
-    expect(text).not.toMatch(/labelPrefix|trackerOptions/);
-    expect(flatSheet).toContain("`<labels>` is `tracker.labels`, the state-label prefix; it has no default");
-    expect(flatSheet).toContain("`.sous/trackers/<type>.md`");
-    expect(flatSheet).not.toContain("by default");
-    expect(flatSheet).toContain("set only on an issue of a shared tracker (`tracker.shared: true`)");
-  });
-
-  it("says how the repo label is set and, where labels must exist first, created", () => {
-    const verb = text.slice(text.indexOf("- **Set the repo label:**")).replace(/\s+/g, " ");
-    expect(verb.slice(0, verb.indexOf(" - **", 1) > 0 ? verb.indexOf(" - **", 1) : undefined)).toContain("repo:<name>");
-    expect(text).toContain("**Repo label:**");
-  });
-
-  it("says how the ready label is set, and that /sous-plan sets it only through set ready", () => {
-    const verb = text.slice(text.indexOf("- **Set ready:**")).replace(/\s+/g, " ");
-    expect(verb.slice(0, verb.indexOf(" - **", 1) > 0 ? verb.indexOf(" - **", 1) : undefined)).toContain("<labels>:ready");
-    expect(text).not.toContain("never by `/sous-plan`");
-    expect(text.replace(/\s+/g, " ")).toContain("`/sous-plan` sets it only through **set ready**");
-  });
-
-  it("contains no shell-expansion sequences", () => {
-    expect(text).not.toMatch(/!`/);
-  });
-});
-
-describe("trackers/github.md speaks gh", () => {
-  const text = sheet("github");
-
-  it("has the sub-issue body template the GitHub tracker parses", () => {
-    expect(text).toContain("## Parent");
-    expect(text).toContain("## What to build");
-    expect(text).toContain("## Acceptance criteria");
-    expect(text).toContain("## Blocked by");
-    expect(text).toContain("None — can start immediately");
-    expect(text).toContain("--label type:task");
-    expect(text).toContain("/sub_issues");
-    expect(text).toContain('-F sub_issue_id="$cid"');
-    expect(text).toContain("gh issue create");
-    expect(text).not.toMatch(/\bbd (create|show|update|dep)\b/);
-    expect(text.replace(/\s+/g, " ")).toContain("`<repo>` is `tracker.repo`");
-    expect(text).toContain("gh issue view <n> -R <repo>");
-    expect(text).not.toContain("{owner}/{repo}");
-    expect(text).toContain("gh label create repo:<name>");
-    expect(text).toContain("--add-label repo:<name>");
-    expect(text).toContain("gh label create <labels>:ready");
-    expect(text).toContain("--add-label <labels>:ready");
-  });
-});
-
-describe("trackers/beads.md speaks bd", () => {
-  const text = sheet("beads");
-
-  it("creates the parent as an epic, the slices as children with blocks edges, and sets no label", () => {
-    expect(text).toContain("bd create --title \"<title>\" --type epic");
-    expect(text).toContain("--type task --parent <ISSUE>");
-    expect(text).toContain("--acceptance");
-    expect(text).toContain("bd dep add <child> --blocked-by <m>");
-    expect(text).toContain("bd show <id> --json");
-    expect(text).toContain("Never set a label");
-    expect(text).not.toMatch(/\bgh\b|## Blocked by|sub_issue/);
-  });
-
-  it("names the type-to-label mapping the beads tracker applies", () => {
-    for (const label of ["type:feature", "type:task", "type:bug"]) expect(text).toContain(label);
-    expect(text).toContain("epic or feature");
-  });
-});
-
 describe("templates/", () => {
   it("spec.md lists the spec headings in order, each with a placeholder saying what it holds, and the header block", () => {
     const text = template("spec");
@@ -556,18 +509,18 @@ describe("templates/", () => {
     for (const h of ["Assumptions", "Open questions", "Decisions"]) expect(text).not.toContain(`### ${h}`);
   });
 
-  it("child.md has the four sections and names what the trackers parse; task.md is the same without parent and blockers", () => {
+  it("child.md is What to build and Acceptance criteria only, the parent and the blockers given to sous issue child; task.md is the same body", () => {
     const child = template("child");
-    for (const h of ["## Parent", "## What to build", "## Acceptance criteria", "## Blocked by"]) expect(child).toContain(h);
-    expect(child).toContain("None — can start immediately");
-    expect(child).toMatch(/up to the next\s+`## ` heading/);
+    expect([...child.matchAll(/^## .+$/gm)].map((m) => m[0])).toEqual(["## What to build", "## Acceptance criteria"]);
+    expect(child).toContain("`sous issue child <parent>`");
+    expect(child).toContain("`--blocked-by`");
     expect(child).toMatch(/never the\s+repository's build or test commands/);
     expect(child).toMatch(/`repo:<name>`[^]*parent's/);
     const task = template("task");
-    for (const h of ["## What to build", "## Acceptance criteria"]) expect(task).toContain(h);
-    for (const h of ["## Parent", "## Blocked by"]) expect(task).not.toContain(h);
+    expect([...task.matchAll(/^## .+$/gm)].map((m) => m[0])).toEqual(["## What to build", "## Acceptance criteria"]);
     expect(task).toContain("**set the acceptance criteria**");
     expect(task).toMatch(/`repo:<name>`/);
+    for (const pattern of RETIRED) for (const text of [child, task]) expect(text).not.toMatch(pattern);
   });
 
   it("the plan step writes the spec in the template's shape and its eval reads sections the template has", () => {
@@ -582,10 +535,6 @@ describe("templates/", () => {
       expect(evalSource).toContain(`"${section}"`);
       expect(template("spec")).toContain(`## ${section}`);
     }
-  });
-
-  it("every tracker sheet sends the child shape to the template", () => {
-    for (const tracker of ["github", "beads", "local"]) expect(sheet(tracker)).toContain(".sous/templates/child.md");
   });
 });
 
@@ -614,9 +563,9 @@ describe("skills/", () => {
     for (const skill of skills) expect(vendored, `VENDORED.md lists ${skill}`).toContain(`\`${skill}\``);
   });
 
-  it("holds exactly the vendored skills and sous's own, nothing upstream dropped", () => {
+  it("holds exactly the vendored skills and sous-plan, nothing upstream dropped, and no sous-run, which the package ships", () => {
     const folders = readdirSync(join(root, "skills"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => d.name).sort();
-    expect(folders).toEqual([...skills, "sous-plan", "sous-run"].sort());
+    expect(folders).toEqual([...skills, "sous-plan"].sort());
     expect(vendored, "the table no longer lists the removed skill").not.toMatch(/^\|.*resolving-merge-conflicts/m);
   });
 });

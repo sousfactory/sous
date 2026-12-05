@@ -17,7 +17,7 @@ describe("local issues", () => {
 
   it("reads an issue from its file; children, parent and blockers come from the children and blockedBy keys", async () => {
     const issues = createLocalTracker({ dir });
-    expect(await issues.getIssue("7")).toEqual({ id: "7", ref: "7", title: "Do it", body: "Body", labels: ["type:task"], state: "open" });
+    expect(await issues.getIssue("7")).toEqual({ id: "7", ref: "7", title: "Do it", body: "Body", labels: ["type:task"], state: "open", kind: "task" });
     expect(await issues.parent("7")).toBeUndefined();
     expect(await issues.children("7")).toEqual([]);
     expect(await issues.blockers("7")).toEqual([]);
@@ -30,12 +30,12 @@ describe("local issues", () => {
     expect(await issues.blockers("8")).toEqual(["7"]);
   });
 
-  it("refuses a blocker in another repository, naming the reference, from blockedBy or the body's Blocked by section", async () => {
+  it("refuses a blocker in another repository in blockedBy, naming the reference, and reads none from the body", async () => {
     await writeFile(issueFile(dir, "8"), JSON.stringify({ id: "8", title: "Second", blockedBy: ["acme/api#4"] }), "utf8");
     await writeFile(issueFile(dir, "9"), JSON.stringify({ id: "9", title: "Third", body: "## Blocked by\n- acme/web#5\n" }), "utf8");
     const issues = createLocalTracker({ dir });
     await expect(issues.blockers("8")).rejects.toThrow(/acme\/api#4/);
-    await expect(issues.blockers("9")).rejects.toThrow(/acme\/web#5/);
+    expect(await issues.blockers("9")).toEqual([]);
     await expect(issues.isClosed("acme/web#5")).rejects.toThrow(/acme\/web#5/);
   });
 
@@ -47,7 +47,7 @@ describe("local issues", () => {
     const issues = createLocalTracker({ dir });
     const listed = await issues.list({ labels: ["sous:ready", "type:task"] });
     expect(listed.map((i) => i.id)).toEqual(["8", "10"]);
-    expect(listed[0]).toEqual({ id: "8", ref: "8", title: "Also", body: "", labels: ["type:task", "sous:ready", "repo:x"], state: "open" });
+    expect(listed[0]).toEqual({ id: "8", ref: "8", title: "Also", body: "", labels: ["type:task", "sous:ready", "repo:x"], state: "open", kind: "task" });
     expect(await createLocalTracker({ dir: join(dir, "none") }).list({ labels: ["sous:ready"] })).toEqual([]);
   });
 
@@ -75,5 +75,57 @@ describe("local issues", () => {
     await issues.comment("7", "first");
     await issues.comment("7", "second");
     expect(await readFile(commentsFile(dir, "7"), "utf8")).toBe("## 2026-10-07T10:00:00.000Z\n\nfirst\n\n## 2026-10-07T10:00:00.000Z\n\nsecond\n\n");
+  });
+
+  it("creates an issue file under the next free integer id, open, with its kind as a type label", async () => {
+    await writeFile(issueFile(dir, "12"), JSON.stringify({ id: "12", title: "Twelve" }), "utf8");
+    await writeFile(issueFile(dir, "bd-40"), JSON.stringify({ id: "bd-40", title: "Not a number" }), "utf8");
+    const issues = createLocalTracker({ dir });
+    expect(await issues.create({ title: "Export", body: "## What\nx", kind: "feature" })).toBe("13");
+    expect(await stored("13")).toEqual({ id: "13", title: "Export", body: "## What\nx", labels: ["type:feature"], state: "open" });
+    expect(await issues.getIssue("13")).toMatchObject({ kind: "feature" });
+    const empty = join(dir, "empty");
+    expect(await createLocalTracker({ dir: empty }).create({ title: "First", body: "", kind: "bug" })).toBe("1");
+  });
+
+  it("creates a child: a task file blocked by its blockers, appended to the parent's children", async () => {
+    await writeFile(issueFile(dir, "8"), JSON.stringify({ id: "8", title: "Feature", labels: ["type:feature"], children: ["7"] }), "utf8");
+    const issues = createLocalTracker({ dir });
+    expect(await issues.createChild("8", { title: "Slice", body: "## What to build\ny", blockedBy: ["7"] })).toBe("9");
+    expect(await stored("9")).toEqual({ id: "9", title: "Slice", body: "## What to build\ny", labels: ["type:task"], state: "open", blockedBy: ["7"] });
+    expect((await stored("8"))["children"]).toEqual(["7", "9"]);
+    expect(await issues.parent("9")).toBe("8");
+    expect(await issues.blockers("9")).toEqual(["7"]);
+  });
+
+  it("replaces the type label, the body and the blockers, adds and removes labels, keeping unknown keys", async () => {
+    const issues = createLocalTracker({ dir });
+    await issues.setKind("7", "bug");
+    await issues.setBody("7", "New body");
+    await issues.addLabel("7", "repo:web");
+    await issues.addLabel("7", "repo:web");
+    await issues.removeLabel("7", "absent");
+    await issues.setBlockers("7", ["3", "4"]);
+    expect(await stored("7")).toEqual({ id: "7", title: "Do it", body: "New body", labels: ["type:bug", "repo:web"], state: "open", beadId: "x-1", blockedBy: ["3", "4"] });
+    await issues.removeLabel("7", "repo:web");
+    await issues.setBlockers("7", []);
+    expect(await stored("7")).toMatchObject({ labels: ["type:bug"], blockedBy: [] });
+  });
+
+  it("reads the comment file back as time and body, oldest first; none written is none", async () => {
+    const issues = createLocalTracker({ dir, clock: () => new Date("2026-10-07T10:00:00Z") });
+    expect(await issues.comments("7")).toEqual([]);
+    await issues.comment("7", "Blocked in `fix`.\n\n## Why\nbroke");
+    await issues.comment("7", "second");
+    expect(await issues.comments("7")).toEqual([
+      { at: "2026-10-07T10:00:00.000Z", body: "Blocked in `fix`.\n\n## Why\nbroke" },
+      { at: "2026-10-07T10:00:00.000Z", body: "second" },
+    ]);
+  });
+
+  it("refuses to write to an issue it does not hold", async () => {
+    const issues = createLocalTracker({ dir });
+    await expect(issues.createChild("99", { title: "t", body: "", blockedBy: [] })).rejects.toThrow(`${issueFile(dir, "99")} does not exist`);
+    await expect(issues.setBody("99", "b")).rejects.toThrow(`${issueFile(dir, "99")} does not exist`);
   });
 });

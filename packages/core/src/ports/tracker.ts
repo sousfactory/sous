@@ -4,9 +4,24 @@
  * real adapter, the fake and the steps share one definition.
  */
 import { SousError } from "../exec/errors.js";
-import type { Issue as PublicIssue } from "../index.js";
+import type { IssueKind, Issue as PublicIssue } from "../index.js";
+
+export type { IssueKind } from "../index.js";
 
 export type IssueState = "open" | "closed";
+
+export const ISSUE_KINDS: readonly IssueKind[] = ["feature", "task", "bug"];
+
+export const isIssueKind = (value: string): value is IssueKind => (ISSUE_KINDS as readonly string[]).includes(value);
+
+/** What `create` writes: an open issue of `kind`. */
+export type NewIssue = { title: string; body: string; kind: IssueKind };
+
+/** What `createChild` writes: an open task under the parent, blocked by `blockedBy` (ids of the same tracker). */
+export type NewChild = { title: string; body: string; blockedBy: readonly string[] };
+
+/** A comment as `comments` reads it back: when it was written (ISO time) and its text. */
+export type IssueComment = { at: string; body: string };
 
 /** The public `Issue` plus its open/closed state. */
 export type Issue = PublicIssue & { state: IssueState };
@@ -44,6 +59,22 @@ export type Tracker = {
    * How the tracker is asked is its own business.
    */
   list(query: { labels: readonly string[] }): Promise<Issue[]>;
+  /** Writes a new open issue and returns its id; the kind is recorded the way the tracker records kinds. */
+  create(input: NewIssue): Promise<string>;
+  /** Writes a new open task linked as `parent`'s child the way the tracker links children, with its blockers; returns its id. */
+  createChild(parent: string, input: NewChild): Promise<string>;
+  /** Replaces the issue's kind. */
+  setKind(id: string, kind: IssueKind): Promise<void>;
+  /** Replaces the issue's body. */
+  setBody(id: string, body: string): Promise<void>;
+  /** Adds `label`, creating it where the tracker needs labels to exist first; a label already there is left alone. */
+  addLabel(id: string, label: string): Promise<void>;
+  /** Removes `label`; a label not there is left alone. */
+  removeLabel(id: string, label: string): Promise<void>;
+  /** Replaces the issue's blocker list with `ids` (ids of the same tracker), open or closed. */
+  setBlockers(id: string, ids: readonly string[]): Promise<void>;
+  /** The issue's comments, oldest first. */
+  comments(id: string): Promise<IssueComment[]>;
 };
 
 /** The `code` of an error saying the tracker holds no issue under the id asked for. */
@@ -63,23 +94,12 @@ export class IssueNotFoundError extends SousError {
 export const isIssueNotFound = (error: unknown): boolean => typeof error === "object" && error !== null && (error as { code?: unknown }).code === ISSUE_NOT_FOUND;
 
 /** What a project's own tracker module must implement; `sous validate` checks for these. */
-export const TRACKER_METHODS = ["getIssue", "children", "parent", "blockers", "claim", "block", "close", "setStateLabel", "comment", "isClosed", "list"] as const;
+export const TRACKER_METHODS = ["getIssue", "children", "parent", "blockers", "claim", "block", "close", "setStateLabel", "comment", "isClosed", "list", "create", "createChild", "setKind", "setBody", "addLabel", "removeLabel", "setBlockers", "comments"] as const;
 
-/** `owner/repo#n`: an issue in another GitHub repository, as a `## Blocked by` line may name it. */
+/** `owner/repo#n`: an issue in another GitHub repository, as a GitHub dependency across repositories reads back. */
 export const QUALIFIED_REF = /^([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)#(\d+)$/;
 
 export const isQualifiedRef = (ref: string): boolean => QUALIFIED_REF.test(ref);
-
-/**
- * The entries under `## Blocked by` (`- #12`, `#13`, `- owner/repo#19`) in a
- * body, the way the plan phase writes dependencies: `12` for an issue of the
- * same tracker, `owner/repo#19` kept whole for one in another repository. A
- * section reading "None", or no section at all, yields `[]`.
- */
-export const parseBlockedBy = (body: string): string[] => {
-  const section = body.match(/(?:^|\n)##\s*Blocked by[^\n]*\n?([\s\S]*?)(?=\n##\s|$)/i)?.[1] ?? "";
-  return [...section.matchAll(/([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+)?#(\d+)/g)].map((m) => (m[1] !== undefined ? `${m[1]}#${m[2]}` : (m[2] ?? "")));
-};
 
 /** What a tracker that has no reach into other repositories throws for a qualified blocker; the error names the reference. */
 export const unsupportedQualifiedRef = (tracker: string, ref: string): SousError =>
@@ -111,3 +131,26 @@ export const swapStateLabel = (current: readonly string[], label: string): { add
   const labels = [...current.filter((l) => !remove.includes(l)), ...add];
   return { add, remove, labels };
 };
+
+/** `type:` of `type:task`: how GitHub and the local tracker record an issue's kind. */
+export const KIND_LABEL = "type:";
+
+/** The kind a `type:<kind>` label names, the first one that names one of the three. */
+export const kindOfLabels = (labels: readonly string[]): IssueKind | undefined => {
+  for (const label of labels) {
+    const kind = label.startsWith(KIND_LABEL) ? label.slice(KIND_LABEL.length) : "";
+    if (isIssueKind(kind)) return kind;
+  }
+  return undefined;
+};
+
+/** `labels` with every `type:*` label replaced by `type:<kind>`. */
+export const withKindLabel = (labels: readonly string[], kind: IssueKind): string[] => [...labels.filter((l) => !l.startsWith(KIND_LABEL)), `${KIND_LABEL}${kind}`];
+
+/** One comment as a comment file records it: a `## <ISO time>` heading, then the text. */
+export const commentEntry = (at: Date, body: string): string => `## ${at.toISOString()}\n\n${body}\n\n`;
+
+/** A comment file read back: each `## <ISO time>` heading starts a comment, its text runs to the next one. */
+export const parseComments = (text: string): IssueComment[] =>
+  [...text.matchAll(/^## (\d{4}-\d\d-\d\dT[^\n]*)\n([\s\S]*?)(?=^## \d{4}-\d\d-\d\dT|(?![\s\S]))/gm)].map((m) => ({ at: (m[1] ?? "").trim(), body: (m[2] ?? "").trim() }));
+

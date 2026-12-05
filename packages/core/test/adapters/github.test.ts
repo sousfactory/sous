@@ -1,7 +1,7 @@
 import { isIssueNotFound } from "../../src/ports/tracker.js";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
-import { createGitHubTracker, isTransient, parseBlockedBy, toIssue } from "../../src/adapters/github.js";
+import { createGitHubTracker, isTransient, toIssue } from "../../src/adapters/github.js";
 import { labelPrefixOf, swapStateLabel } from "../../src/ports/tracker.js";
 
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
@@ -29,36 +29,21 @@ const ghOf = (handler: (args: readonly string[]) => ExecResult | string, repo = 
   return { tracker, calls, slept, warned };
 };
 
+/** One line of the blocked_by listing as the adapter's jq prints it. */
+const dependency = (number: number, state: "open" | "closed", repo = "acme/web"): string =>
+  JSON.stringify({ id: 9000 + number, number, state, repository_url: `https://api.github.com/repos/${repo}` });
+
+const DEPENDENCY_JQ = ".[] | {id, number, state, repository_url}";
+
 const issueJson = (overrides: Record<string, unknown> = {}): string =>
   JSON.stringify({
     number: 14,
     title: "Add export",
-    body: "## Acceptance criteria\n- [ ] x\n\n## Blocked by\n- #12\n",
+    body: "## Acceptance criteria\n- [ ] x\n",
     labels: [{ name: "type:task" }, { name: "sous:running" }],
     state: "OPEN",
     ...overrides,
   });
-
-describe("parseBlockedBy", () => {
-  it("reads #n entries under the Blocked by section", () => {
-    expect(parseBlockedBy("## Acceptance criteria\n- a\n\n## Blocked by\n- #12\n- #13\n\n## Notes\nsee #99")).toEqual(["12", "13"]);
-    expect(parseBlockedBy("## Blocked by\n#7, #8")).toEqual(["7", "8"]);
-  });
-
-  it("treats None, an empty section and a missing section as no blockers", () => {
-    expect(parseBlockedBy("## Blocked by\nNone\n")).toEqual([]);
-    expect(parseBlockedBy("## Blocked by\n\n## Next\n#3")).toEqual([]);
-    expect(parseBlockedBy("## Acceptance criteria\n- fixes #12")).toEqual([]);
-  });
-
-  it("is case-insensitive on the heading and ignores references elsewhere", () => {
-    expect(parseBlockedBy("Closes #1\n\n## blocked BY\n- #2\n")).toEqual(["2"]);
-  });
-
-  it("keeps a reference into another repository whole, as owner/repo#n", () => {
-    expect(parseBlockedBy("## Blocked by\n- #12\n- sousfactory/planning#19\n- my-org/a.b_c#3\n")).toEqual(["12", "sousfactory/planning#19", "my-org/a.b_c#3"]);
-  });
-});
 
 describe("swapStateLabel", () => {
   it("adds the new label and removes every other label of its prefix, whatever the prefix", () => {
@@ -116,11 +101,107 @@ describe("createGitHubTracker", () => {
       id: "14",
       ref: "#14",
       title: "Add export",
-      body: "## Acceptance criteria\n- [ ] x\n\n## Blocked by\n- #12\n",
+      body: "## Acceptance criteria\n- [ ] x\n",
       state: "open",
       labels: ["type:task", "sous:running"],
+      kind: "task",
     });
     expect(calls).toEqual([["issue", "view", "14", "--json", "number,title,body,labels,state", "-R", "acme/web"]]);
+  });
+
+  it("comments reads the issue's comments, oldest first, as time and body", async () => {
+    const comments = { comments: [{ createdAt: "2026-12-01T10:00:00Z", body: "First" }, { createdAt: "2026-12-02T10:00:00Z", body: "Blocked in `fix`." }] };
+    const { tracker, calls } = ghOf(() => JSON.stringify(comments));
+    expect(await tracker.comments("#14")).toEqual([
+      { at: "2026-12-01T10:00:00Z", body: "First" },
+      { at: "2026-12-02T10:00:00Z", body: "Blocked in `fix`." },
+    ]);
+    expect(calls).toEqual([["issue", "view", "14", "--json", "comments", "-R", "acme/web"]]);
+  });
+
+  it("create makes the type:<kind> label if missing, creates the issue carrying it and returns its number", async () => {
+    const { tracker, calls } = ghOf((args) => (args[0] === "label" ? fail('label with name "type:feature" already exists; use `--force` to update') : JSON.stringify({ id: 9053, number: 53 })));
+    expect(await tracker.create({ title: "Export", body: "## What\nCSV.", kind: "feature" })).toBe("53");
+    expect(calls).toEqual([
+      ["label", "create", "type:feature", "--color", "ededed", "--description", "", "-R", "acme/web"],
+      ["api", "--method", "POST", "repos/acme/web/issues", "-f", "title=Export", "-f", "body=## What\nCSV.", "-f", "labels[]=type:feature", "--jq", "{id, number}"],
+    ]);
+  });
+
+  it("create fails when the label cannot be made for another reason, and creates nothing", async () => {
+    const { tracker, calls } = ghOf(() => fail("HTTP 403: Resource not accessible"));
+    await expect(tracker.create({ title: "t", body: "", kind: "task" })).rejects.toThrow(/HTTP 403/);
+    expect(calls.filter((c) => c[0] === "api")).toEqual([]);
+  });
+
+  it("createChild creates a task, links it as the parent's sub-issue and records each blocker as a blocked_by dependency", async () => {
+    const { tracker, calls } = ghOf((args) => {
+      if (args[0] === "label") return "";
+      if (args.includes("repos/acme/web/issues")) return JSON.stringify({ id: 9060, number: 60 });
+      if (args[1] === "repos/acme/web/issues/12") return "9012\n";
+      if (args[1] === "repos/acme/web/issues/13") return "9013\n";
+      return "{}";
+    });
+    expect(await tracker.createChild("#47", { title: "Slice", body: "b", blockedBy: ["12", "#13"] })).toBe("60");
+    expect(calls).toEqual([
+      ["label", "create", "type:task", "--color", "ededed", "--description", "", "-R", "acme/web"],
+      ["api", "--method", "POST", "repos/acme/web/issues", "-f", "title=Slice", "-f", "body=b", "-f", "labels[]=type:task", "--jq", "{id, number}"],
+      ["api", "--method", "POST", "repos/acme/web/issues/47/sub_issues", "-F", "sub_issue_id=9060"],
+      ["api", "repos/acme/web/issues/12", "--jq", ".id"],
+      ["api", "--method", "POST", "repos/acme/web/issues/60/dependencies/blocked_by", "-F", "issue_id=9012"],
+      ["api", "repos/acme/web/issues/13", "--jq", ".id"],
+      ["api", "--method", "POST", "repos/acme/web/issues/60/dependencies/blocked_by", "-F", "issue_id=9013"],
+    ]);
+  });
+
+  it("setKind adds type:<kind> and removes every other type:* label in one edit, and does nothing when already so", async () => {
+    const { tracker, calls } = ghOf((args) => (args[1] === "view" ? issueJson({ labels: [{ name: "type:task" }, { name: "type:bug" }, { name: "repo:web" }] }) : ""));
+    await tracker.setKind("14", "feature");
+    expect(calls.slice(1)).toEqual([
+      ["label", "create", "type:feature", "--color", "ededed", "--description", "", "-R", "acme/web"],
+      ["issue", "edit", "14", "--add-label", "type:feature", "--remove-label", "type:task", "--remove-label", "type:bug", "-R", "acme/web"],
+    ]);
+    const { tracker: same, calls: none } = ghOf(() => issueJson({ labels: [{ name: "type:bug" }] }));
+    await same.setKind("14", "bug");
+    expect(none).toHaveLength(1);
+  });
+
+  it("setBody replaces the body", async () => {
+    const { tracker, calls } = ghOf(() => "");
+    await tracker.setBody("#14", "## What to build\nAll of it.");
+    expect(calls).toEqual([["issue", "edit", "14", "--body", "## What to build\nAll of it.", "-R", "acme/web"]]);
+  });
+
+  it("addLabel creates a missing label first, once, and removeLabel removes one the issue carries", async () => {
+    const { tracker, calls } = ghOf((args) => (args[1] === "view" ? issueJson({ labels: [{ name: "repo:web" }] }) : ""));
+    await tracker.addLabel("14", "repo:api");
+    await tracker.addLabel("15", "repo:api");
+    await tracker.removeLabel("14", "repo:web");
+    await tracker.removeLabel("14", "absent");
+    expect(calls).toEqual([
+      ["label", "create", "repo:api", "--color", "ededed", "--description", "", "-R", "acme/web"],
+      ["issue", "edit", "14", "--add-label", "repo:api", "-R", "acme/web"],
+      ["issue", "edit", "15", "--add-label", "repo:api", "-R", "acme/web"],
+      ["issue", "view", "14", "--json", "number,title,body,labels,state", "-R", "acme/web"],
+      ["issue", "edit", "14", "--remove-label", "repo:web", "-R", "acme/web"],
+      ["issue", "view", "14", "--json", "number,title,body,labels,state", "-R", "acme/web"],
+    ]);
+  });
+
+  it("setBlockers makes the dependency set equal to the ids: adds the missing, removes the extra, keeps the rest", async () => {
+    const { tracker, calls } = ghOf((args) => {
+      if (args.includes("--paginate")) return [dependency(12, "open"), dependency(13, "closed"), dependency(4, "open", "acme/api")].join("\n");
+      if (args[1] === "repos/acme/web/issues/15") return "9015\n";
+      return "{}";
+    });
+    await tracker.setBlockers("14", ["#12", "15"]);
+    expect(calls).toEqual([
+      ["api", "--paginate", "repos/acme/web/issues/14/dependencies/blocked_by", "--jq", DEPENDENCY_JQ],
+      ["api", "repos/acme/web/issues/15", "--jq", ".id"],
+      ["api", "--method", "POST", "repos/acme/web/issues/14/dependencies/blocked_by", "-F", "issue_id=9015"],
+      ["api", "--method", "DELETE", "repos/acme/web/issues/14/dependencies/blocked_by/9013"],
+      ["api", "--method", "DELETE", "repos/acme/web/issues/14/dependencies/blocked_by/9004"],
+    ]);
   });
 
   it("children pages the REST sub_issues endpoint and orders by number", async () => {
@@ -182,7 +263,7 @@ describe("createGitHubTracker", () => {
     const { tracker, calls } = ghOf(() => rows.filter((r) => r.pull_request === undefined).map((r) => `${JSON.stringify(r)}\n`).join(""));
     const listed = await tracker.list({ labels: ["sous:ready", "type:task"] });
     expect(calls).toEqual([["api", "--paginate", "repos/acme/web/issues?state=open&per_page=100&labels=sous%3Aready%2Ctype%3Atask", "--jq", ".[] | select(.pull_request == null)"]]);
-    expect(listed).toEqual([{ id: "21", ref: "#21", title: "Ready", body: "b", labels: ["sous:ready", "type:task"], state: "open" }]);
+    expect(listed).toEqual([{ id: "21", ref: "#21", title: "Ready", body: "b", labels: ["sous:ready", "type:task"], state: "open", kind: "task" }]);
   });
 
   it("list returns more than 1000 matching issues, in ascending number order", async () => {
@@ -231,20 +312,23 @@ describe("createGitHubTracker", () => {
     await expect(broken.parent("14")).rejects.toThrow(/HTTP 403/);
   });
 
-  it("blockers are the body's Blocked by entries that are still open", async () => {
-    const { tracker } = ghOf((args) => (args[2] === "12" ? issueJson({ number: 12, state: "CLOSED" }) : issueJson({ body: "## Blocked by\n- #12\n- #13\n" })));
-    expect(await tracker.blockers("14")).toEqual(["13"]);
+  it("blockers are the open issues among the native blocked_by dependencies, one in another repository as owner/repo#n", async () => {
+    const deps = [
+      dependency(12, "closed"),
+      dependency(13, "open"),
+      dependency(19, "open", "sousfactory/planning"),
+      dependency(20, "closed", "sousfactory/planning"),
+    ];
+    const { tracker, calls } = ghOf(() => deps.join("\n"));
+    expect(await tracker.blockers("#14")).toEqual(["13", "sousfactory/planning#19"]);
+    expect(calls).toEqual([["api", "--paginate", "repos/acme/web/issues/14/dependencies/blocked_by", "--jq", DEPENDENCY_JQ]]);
   });
 
-  it("asks the named repository whether an owner/repo#n blocker is closed, in blockers and isClosed", async () => {
-    const { tracker, calls } = ghOf((args) => {
-      if (args.includes("sousfactory/planning")) return issueJson({ number: Number(args[2]), state: args[2] === "19" ? "CLOSED" : "OPEN" });
-      return issueJson({ body: "## Blocked by\n- sousfactory/planning#19\n- sousfactory/planning#20\n" });
-    });
-    expect(await tracker.blockers("14")).toEqual(["sousfactory/planning#20"]);
-    expect(calls).toContainEqual(["issue", "view", "19", "-R", "sousfactory/planning", "--json", "number,title,body,labels,state"]);
+  it("isClosed asks the named repository for an owner/repo#n issue", async () => {
+    const { tracker, calls } = ghOf((args) => issueJson({ number: Number(args[2]), state: args[2] === "19" ? "CLOSED" : "OPEN" }));
     expect(await tracker.isClosed("sousfactory/planning#19")).toBe(true);
     expect(await tracker.isClosed("sousfactory/planning#20")).toBe(false);
+    expect(calls[0]).toEqual(["issue", "view", "19", "-R", "sousfactory/planning", "--json", "number,title,body,labels,state"]);
   });
 
   describe("the repo, required", () => {
@@ -252,7 +336,9 @@ describe("createGitHubTracker", () => {
     const everyCall = async (repo: string) => {
       const { tracker, calls } = ghOf((args) => {
         if (args[0] === "api" && args[2]?.includes("/issues?")) return "";
-        if (args[0] === "issue" && args[1] === "view") return issueJson({ labels: [{ name: "type:task" }], body: "## Blocked by\n- #12\n- acme/api#4\n" });
+        if (args[0] === "issue" && args[1] === "view") return issueJson({ labels: [{ name: "type:task" }, { name: "repo:web" }] });
+        if (args.some((a) => a.endsWith("/dependencies/blocked_by")) && args.includes("--paginate")) return [dependency(12, "open"), dependency(4, "open", "acme/api")].join("\n");
+        if (args.includes("{id, number}")) return JSON.stringify({ id: 9060, number: 60 });
         if (args[0] === "api") return args.includes("--paginate") ? "12\n" : "10\n";
         return "";
       }, repo);
@@ -265,15 +351,24 @@ describe("createGitHubTracker", () => {
       await tracker.comment("14", "hi");
       await tracker.close("14", "bye");
       await tracker.isClosed("14");
+      await tracker.isClosed("acme/api#4");
       await tracker.list({ labels: ["sous:ready"] });
+      await tracker.comments("14");
+      await tracker.create({ title: "t", body: "b", kind: "feature" });
+      await tracker.createChild("14", { title: "t", body: "b", blockedBy: ["12"] });
+      await tracker.setKind("14", "bug");
+      await tracker.setBody("14", "b");
+      await tracker.addLabel("14", "repo:api");
+      await tracker.removeLabel("14", "repo:web");
+      await tracker.setBlockers("14", ["13"]);
       return calls;
     };
 
     it("addresses owner/name on every gh call: -R on each command, the path of each api endpoint", async () => {
       const calls = await everyCall("sousfactory/planning");
-      expect(calls.length).toBeGreaterThan(10);
+      expect(calls.length).toBeGreaterThan(25);
       for (const call of calls) {
-        if (call[0] === "api") expect(call.join(" ")).toMatch(/ repos\/sousfactory\/planning\/issues[/?]/);
+        if (call[0] === "api") expect(call.join(" ")).toMatch(/ repos\/sousfactory\/planning\/issues([/?]| |$)/);
         else if (call.includes("acme/api")) expect(call).toEqual(["issue", "view", "4", "-R", "acme/api", "--json", "number,title,body,labels,state"]);
         else expect(call.slice(-2)).toEqual(["-R", "sousfactory/planning"]);
       }

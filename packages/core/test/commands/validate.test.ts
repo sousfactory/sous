@@ -226,6 +226,43 @@ describe("validateCommand", () => {
       expect(out.at(-1)).toMatch(/^ok: /);
     });
 
+    /** A package skills folder holding `sous-run`, as the engine ships it. */
+    const packageSkillsOf = (): string => {
+      const dir = mkdtempSync(join(tmpdir(), "sous-package-skills-"));
+      mkdirSync(join(dir, "sous-run"), { recursive: true });
+      writeFileSync(join(dir, "sous-run", "SKILL.md"), SKILL);
+      return dir;
+    };
+
+    it("resolves an entry the project has no folder for to the package's skill, warning when it is not installed or is shadowed", async () => {
+      const { repoRoot, home } = listed({ "skills/INSTALL": "tdd\ngrilling\nsous-run\n" });
+      mkdirSync(join(home, ".claude", "skills", "sous-run"), { recursive: true });
+      const { deps: lines, out } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home, packageSkills: packageSkillsOf() })).toBe(0);
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual([
+        "warning: ~/.claude/skills/sous-run shadows .claude/skills/sous-run; Claude Code prefers the personal copy",
+        "warning: .claude/skills/sous-run missing; run sous init",
+      ]);
+      expect(out.at(-1)).toMatch(/^ok: /);
+    });
+
+    it("resolves an entry the project has a folder for to that folder, with no package skill of the name", async () => {
+      const { repoRoot, home } = listed({ "skills/INSTALL": "tdd\ngrilling\nsous-run\n", "skills/sous-run/SKILL.md": SKILL });
+      mkdirSync(join(repoRoot, ".claude", "skills", "sous-run"), { recursive: true });
+      writeFileSync(join(repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), SKILL);
+      const { deps: lines, out } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home, packageSkills: mkdtempSync(join(tmpdir(), "sous-package-skills-")) })).toBe(0);
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual([]);
+    });
+
+    it("warns about an entry neither the project nor the package holds, naming both folders", async () => {
+      const { repoRoot, home } = listed({ "skills/INSTALL": "tdd\nretro\n" });
+      const packageSkills = packageSkillsOf();
+      const { deps: lines, out } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home, packageSkills })).toBe(0);
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual([`warning: skills/INSTALL:2: "retro" names no folder of ${join(repoRoot, ".sous", "skills")} or ${packageSkills}`]);
+    });
+
     it("says nothing about skills without a skills/INSTALL", async () => {
       const { repoRoot, home } = listed({ "skills/INSTALL": undefined });
       mkdirSync(join(home, ".claude", "skills", "tdd"), { recursive: true });

@@ -2,12 +2,14 @@
  * The `Tracker` port over plain files, for a project whose tracker sous must
  * not touch: `<dir>/<id>.json` holds `{ id, title, body, labels, state }`
  * (more keys are kept as they are; `children` and `blockedBy` list ids),
- * `<dir>/<id>.comments.md` collects the comments. Nothing leaves the machine.
+ * `<dir>/<id>.comments.md` collects the comments. An issue's kind is its
+ * `type:<kind>` label; a new issue takes the next free integer id. Nothing
+ * leaves the machine.
  */
 import { appendFile, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SousError } from "../exec/errors.js";
-import { byId, IssueNotFoundError, isQualifiedRef, matchesList, parseBlockedBy, stateLabels, unsupportedQualifiedRef, swapStateLabel, type Tracker, type Issue } from "../ports/tracker.js";
+import { byId, commentEntry, IssueNotFoundError, isQualifiedRef, kindOfLabels, matchesList, parseComments, stateLabels, unsupportedQualifiedRef, swapStateLabel, withKindLabel, type Tracker, type Issue } from "../ports/tracker.js";
 import { safeId } from "../session/paths.js";
 
 export const issueFile = (dir: string, id: string): string => join(dir, `${safeId(id)}.json`);
@@ -36,7 +38,11 @@ export const createLocalTracker = ({ dir, labelPrefix = "sous", clock = () => ne
     await mkdir(dir, { recursive: true });
     await writeFile(issueFile(dir, stored.id), `${JSON.stringify(stored, null, 2)}\n`, "utf8");
   };
-  const toIssue = (s: Stored): Issue => ({ id: s.id, ref: s.id, title: s.title, body: s.body ?? "", labels: s.labels ?? [], state: s.state === "closed" ? "closed" : "open" });
+  const toIssue = (s: Stored): Issue => {
+    const labels = s.labels ?? [];
+    const kind = kindOfLabels(labels);
+    return { id: s.id, ref: s.id, title: s.title, body: s.body ?? "", labels, state: s.state === "closed" ? "closed" : "open", ...(kind !== undefined ? { kind } : {}) };
+  };
   const getIssue = async (id: string): Promise<Issue> => toIssue(await read(id));
   /** Every issue file in the folder; an absent folder holds none. */
   const all = async (): Promise<Stored[]> => {
@@ -51,7 +57,13 @@ export const createLocalTracker = ({ dir, labelPrefix = "sous", clock = () => ne
   };
   const comment = async (id: string, body: string): Promise<void> => {
     await mkdir(dir, { recursive: true });
-    await appendFile(commentsFile(dir, id), `## ${clock().toISOString()}\n\n${body}\n\n`, "utf8");
+    await appendFile(commentsFile(dir, id), commentEntry(clock(), body), "utf8");
+  };
+  /** One past the highest integer id in the folder; ids that are not integers take no part. */
+  const nextId = async (): Promise<string> => String(Math.max(0, ...(await all()).map((s) => s.id).filter((id) => /^\d+$/.test(id)).map(Number)) + 1);
+  const edit = async (id: string, change: (stored: Stored) => Partial<Stored>): Promise<void> => {
+    const stored = await read(id);
+    await write({ ...stored, ...change(stored) });
   };
   const { running, blocked } = stateLabels(labelPrefix);
   return {
@@ -63,7 +75,7 @@ export const createLocalTracker = ({ dir, labelPrefix = "sous", clock = () => ne
     },
     async blockers(id) {
       const stored = await read(id);
-      const qualified = [...(stored.blockedBy ?? []), ...parseBlockedBy(stored.body ?? "")].find(isQualifiedRef);
+      const qualified = (stored.blockedBy ?? []).find(isQualifiedRef);
       if (qualified !== undefined) throw unsupportedQualifiedRef("local issues", qualified);
       const open: string[] = [];
       for (const blocker of stored.blockedBy ?? []) if ((await getIssue(blocker)).state !== "closed") open.push(blocker);
@@ -87,6 +99,31 @@ export const createLocalTracker = ({ dir, labelPrefix = "sous", clock = () => ne
     async list({ labels }) {
       const issues = (await all()).map(toIssue).filter((i) => matchesList(i, labels));
       return issues.sort(byId);
+    },
+    async create({ title, body, kind }) {
+      const id = await nextId();
+      await write({ id, title, body, labels: withKindLabel([], kind), state: "open" });
+      return id;
+    },
+    async createChild(parent, { title, body, blockedBy }) {
+      const stored = await read(parent);
+      const id = await nextId();
+      await write({ id, title, body, labels: withKindLabel([], "task"), state: "open", blockedBy: [...blockedBy] });
+      await write({ ...stored, children: [...(stored.children ?? []), id] });
+      return id;
+    },
+    setKind: (id, kind) => edit(id, (s) => ({ labels: withKindLabel(s.labels ?? [], kind) })),
+    setBody: (id, body) => edit(id, () => ({ body })),
+    addLabel: (id, label) => edit(id, (s) => ({ labels: (s.labels ?? []).includes(label) ? (s.labels ?? []) : [...(s.labels ?? []), label] })),
+    removeLabel: (id, label) => edit(id, (s) => ({ labels: (s.labels ?? []).filter((l) => l !== label) })),
+    setBlockers: (id, ids) => edit(id, () => ({ blockedBy: [...ids] })),
+    /** The comment file read back; none written yet is no comments. */
+    async comments(id) {
+      const text = await readFile(commentsFile(dir, id), "utf8").catch((error: NodeJS.ErrnoException) => {
+        if (error.code === "ENOENT") return "";
+        throw error;
+      });
+      return parseComments(text);
     },
   };
 };

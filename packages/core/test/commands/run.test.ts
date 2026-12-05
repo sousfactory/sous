@@ -224,8 +224,8 @@ describe("runCommand", () => {
 
     expect(out.at(-1)).toBe("#7 blocked in work; see the issue comment");
     expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
-    expect(tracker.comments[0]?.body).toContain("Blocked in `work` after 3 iterations.");
-    expect(tracker.comments[0]?.body).toContain("`sous run 7`");
+    expect(tracker.posted[0]?.body).toContain("Blocked in `work` after 3 iterations.");
+    expect(tracker.posted[0]?.body).toContain("`sous run 7`");
     expect((await savedEvents()).at(-1)).toMatchObject({ type: "run.end", outcome: "blocked" });
     expect(await savedSession()).toMatchObject({ current: "work", blocked: true });
     expect(await lockExists()).toBe(false);

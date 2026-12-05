@@ -1,6 +1,6 @@
 # Vendored skills
 
-Every folder here except `sous-plan/` and `sous-run/` is copied **verbatim** from Matt Pocock's
+Every folder here except `sous-plan/` is copied **verbatim** from Matt Pocock's
 skills repo (<https://github.com/mattpocock/skills>, `skills/engineering/*` and
 `skills/productivity/grilling`), so the factory has a pinned, offline-stable copy.
 
@@ -26,13 +26,17 @@ installed from this folder (see below); a skill reaching another one does
 the same. Do not hand-edit the vendored files, so a diff
 against upstream stays clean; re-vendor by copying again.
 
-`sous-plan/` and `sous-run/` are sous's own skills.
+`sous-plan/` is sous's own skill. `sous-run`, the other, ships in the engine
+package; `INSTALL` lists it and init installs the package's copy.
 
 ## What `sous init` installs
 
 [`INSTALL`](INSTALL) is the list of skills `sous init` installs into the
 repository: one entry per line, `<name>` or `<name> model-invocable`, `#`
-comments and blank lines ignored. Init copies each listed folder whole
+comments and blank lines ignored. An entry names the folder of that name
+here first and the engine package's skill of that name second, so a folder
+here overrides a package skill (`sous-run` is the package's; no folder here
+carries it). Init copies each listed folder whole
 (`SKILL.md` and every file beside it) into the skills folder of every agent
 the flows name: `.claude/skills/` for `claude`, `.agents/skills/` for
 `codex`. A folder here that `INSTALL` does not list is not installed, and a

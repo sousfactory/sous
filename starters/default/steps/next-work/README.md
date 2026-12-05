@@ -10,4 +10,4 @@ Puts the next work item on the bench: the first open child of the issue, in the 
 | Eval | — |
 | Used by | `feature` |
 
-Children, their order and their blockers come from the tracker (GitHub: sub-issues by number and the body's `## Blocked by`; bd: an epic's beads by priority, then `blocks` edges). Assigning `ctx.work` opens the child's scope. `work: null` with `remaining: 0` means all done; with more, all are blocked. A child with children of its own is refused.
+Children, their order and their blockers are tracker data, read through the port, never from the body (GitHub: sub-issues by number and native issue dependencies; bd: an epic's beads by priority, then `blocks` edges; local: `children` and `blockedBy`). Assigning `ctx.work` opens the child's scope. `work: null` with `remaining: 0` means all done; with more, all are blocked. A child with children of its own is refused.

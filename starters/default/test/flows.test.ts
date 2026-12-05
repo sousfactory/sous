@@ -200,7 +200,7 @@ describe("bench", () => {
 
     expect(ports.sandbox.execs).toEqual([]);
     expect(ports.git.committed).toEqual([]);
-    expect(ports.tracker.comments).toEqual([]);
+    expect(ports.tracker.posted).toEqual([]);
     // The harness runs no lifecycle, so no label here; `sous run` claims the issue (unless the flow says `lifecycle: steps`).
     expect(ports.tracker.issues.get(ISSUE)).toMatchObject({ state: "open", labels: [] });
   });
@@ -264,7 +264,7 @@ describe("feature", () => {
     expect(ports.tracker.issues.get("15")?.state).toBe("closed");
     // The harness runs no lifecycle: closing is `sous run`'s, the merge step only labels and comments.
     expect(ports.tracker.issues.get(ISSUE)).toMatchObject({ state: "open", labels: ["type:feature", "sous:merged"] });
-    expect(ports.tracker.comments.map((c) => c.issue)).toEqual(["14", "15", ISSUE]);
+    expect(ports.tracker.posted.map((c) => c.issue)).toEqual(["14", "15", ISSUE]);
     expect(ports.git.committed.map((c) => c.message)).toEqual(["feat(#12): Some feature"]);
     expect(ports.sandbox.closed).toBe(true);
   });
@@ -354,7 +354,7 @@ describe("task", () => {
     expect(ports.events.of("prepare.end").map((e) => e.reason)).toContain("merged dev cleanly");
     expect(ports.git.calls.filter((c) => c.startsWith("mergeInto"))).toEqual([`mergeInto(${ports.sandbox.worktreePath}, dev)`, `mergeInto(${ports.sandbox.worktreePath}, dev)`]);
     expect(ports.git.calls.filter((c) => c.startsWith("squashMerge"))).toEqual([`squashMerge(${dirname(root)}, ${BRANCH}, fix(#12): Some feature)`]);
-    expect(ports.tracker.comments.at(-1)?.body).toContain("Merged into `dev`");
+    expect(ports.tracker.posted.at(-1)?.body).toContain("Merged into `dev`");
     const prompts = ports.sandbox.requests.map((r) => r.prompt);
     expect(prompts[2]).toContain("b1^..HEAD");
     for (const i of [3, 4, 5]) {
@@ -492,7 +492,7 @@ describe("task", () => {
     // Only one squash landed; the stale visit merged and cleaned up nothing.
     expect(ports.git.committed.map((c) => c.message)).toEqual(["fix(#12): Some feature"]);
     expect(ports.git.removedWorktrees).toHaveLength(1);
-    expect(ports.tracker.comments.filter((c) => c.body.startsWith("Merged into"))).toHaveLength(1);
+    expect(ports.tracker.posted.filter((c) => c.body.startsWith("Merged into"))).toHaveLength(1);
   });
 
   it("stops blocked when main moved under the merge three times", async () => {

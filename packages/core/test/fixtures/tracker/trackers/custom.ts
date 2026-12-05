@@ -15,6 +15,14 @@ const factory: TrackerFactory = (options, env) => {
     comment: async () => undefined,
     isClosed: async () => false,
     list: async () => [],
+    create: async () => "1",
+    createChild: async () => "2",
+    setKind: async () => undefined,
+    setBody: async () => undefined,
+    addLabel: async () => undefined,
+    removeLabel: async () => undefined,
+    setBlockers: async () => undefined,
+    comments: async () => [],
   };
 };
 

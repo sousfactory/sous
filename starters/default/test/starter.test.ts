@@ -39,11 +39,7 @@ export const STARTER = [
   "skills",
   "skills/INSTALL",
   "skills/sous-plan",
-  "skills/sous-run",
   "prompts/plan.md",
-  "trackers/github.md",
-  "trackers/beads.md",
-  "trackers/local.md",
   "templates/spec.md",
   "templates/spec-amendment.md",
   "templates/child.md",
@@ -67,6 +63,9 @@ const starterFiles = STARTER.flatMap((p) => filesUnder(join(root, p)));
 const CHECKS_FILE = join(root, "steps", "verify", "eval.ts");
 const stepFiles = starterFiles.filter((f) => f.startsWith(`${join(root, "steps")}/`) && f !== CHECKS_FILE);
 
+/** The retired prose file per tracker, by name or by path; the patterns do not match their own source. */
+const RETIRED = [/\bsheets?\b/i, /trackers\/[^\s`]*\.md/];
+
 /** Built from parts so this file does not match itself. */
 const REPO_NAMES = new RegExp(["crypto", "analytics"].join("") + "|" + ["squa", "rito"].join(""), "i");
 
@@ -82,6 +81,12 @@ describe("starter", () => {
 
   it("keeps the build tool out of the steps: verify/eval.ts alone carries the commands", () => {
     for (const file of stepFiles) expect(readFileSync(file, "utf8"), file).not.toMatch(/gradle/i);
+  });
+
+  // The starter's own files only: in a project, .sous/ also holds a module adapter under trackers/, worktrees and run records.
+  it("lists no trackers/ path, and no file it ships names a tracker's prose file: a session reaches the tracker through sous issue", () => {
+    expect(STARTER.filter((p) => p.startsWith("trackers"))).toEqual([]);
+    for (const file of starterFiles) for (const pattern of RETIRED) expect(readFileSync(file, "utf8"), file).not.toMatch(pattern);
   });
 
   it("names this repository nowhere", () => {

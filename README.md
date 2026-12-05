@@ -266,9 +266,8 @@ your-project/
     ├── package.json              # depends on sous-factory; node_modules/ lives here
     ├── flows/                    # task.yaml, feature.yaml, bench.yaml
     ├── steps/                    # init, plan, next-work, implement, review, fix, verify, merge, …
-    ├── skills/                   # vendored skills, sous-plan and sous-run
+    ├── skills/                   # vendored skills and sous-plan; INSTALL adds the engine's sous-run
     ├── prompts/plan.md           # what /sous-plan follows
-    ├── trackers/<tracker>.md     # the tracker's verbs for the plan prompt (github, beads, local)
     ├── templates/                # the shapes the prompts write: spec.md, child.md, task.md
     ├── test/                     # the project's step and flow tests
     ├── worktrees/<branch>/       # the run's worktree   (gitignored)
