@@ -49,6 +49,10 @@ Call the Skill tool with "code-review" and follow it, with these overrides:
 - Run both axes yourself, in sequence, if you cannot spawn sub-agents.
 - On the Standards axis, also report tests that are tautological,
   implementation-coupled, weakened or deleted.
+- Finish both axes over the whole diff before you write the report. A
+  failing verdict still lists every `major` you found, not the first ones:
+  the fix step works from your list, and a `major` you left unread comes
+  back as a new finding on its next review.
 - The output contract at the end replaces the skill's report: give each
   finding of either axis its severity on the scale below, and answer in
   that contract, not under the skill's `## Standards` and `## Spec`

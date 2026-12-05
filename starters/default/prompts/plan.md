@@ -288,11 +288,13 @@ quizzing; what gets published is defined here.
    is already in shape is left as it is.
 2. **Draft** tracer-bullet vertical slices from the spec for what the kept
    children do not cover: each a narrow but complete path through every
-   layer, demoable on its own, sized for one fresh context window;
-   prefactoring first; wide refactors as expand, migrate, contract. Give
-   each slice its blocked-by edges, to kept children where the order needs
-   them. In amend mode, draft only the slices for the amendment. When the
-   kept children cover the spec, there is nothing to draft.
+   layer, demoable on its own, sized for one fresh context window and for
+   one cold review; prefactoring first; wide refactors as expand, migrate,
+   contract. A slice whose criteria read like a checklist of places to
+   update is a horizontal slice in disguise; split it by what it delivers.
+   Give each slice its blocked-by edges, to kept children where the order
+   needs them. In amend mode, draft only the slices for the amendment. When
+   the kept children cover the spec, there is nothing to draft.
 3. **Quiz the human** on granularity and edges as the skill describes, and
    iterate until they approve the breakdown. Nothing is published before that.
 4. **Publish**, blockers first so every edge can reference a real id, one

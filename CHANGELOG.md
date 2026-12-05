@@ -66,6 +66,13 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Changed
 
+- **Starter: the review prompt asks the reviewer to finish both axes over
+  the whole diff before reporting**, so a failing review lists every
+  `major` it found, not the first ones, and the fix step works from a
+  complete list.
+- **Starter: the plan prompt sizes a slice for one cold review too.** A
+  slice whose criteria read like a checklist of places to update is split
+  by what it delivers.
 - **`sous init` installs the skills `skills/INSTALL` lists, not just
   `/sous-plan` and `sous-run`.** One entry per line, `<name>` or
   `<name> model-invocable`; each listed folder goes whole into the skills
