@@ -374,7 +374,14 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text).toContain("`## What to build` unchanged");
     expect(text).toContain("Amend mode with nothing new");
     expect(text).toContain("Nothing to commit:** skip the gate");
-    expect(text.indexOf("Reconcile the existing children")).toBeLessThan(text.indexOf("**Draft** tracer-bullet"));
+    expect(text.indexOf("Reconcile the existing children")).toBeLessThan(text.indexOf("**Draft** the slices"));
+  });
+
+  it("starts from one child and makes every split name its reason, which the quiz shows", () => {
+    expect(flat).toContain("Start from one: one coherent change is one child");
+    expect(flat).toContain("Split only for a reason you can name");
+    expect(flat).toContain("Touching another part of the repository is not a reason");
+    expect(flat).toContain("naming the reason for every split");
   });
 
   it("speaks to the tracker only through sous issue: every bold verb is a command in the inputs, no gh, bd or file commands of its own", () => {

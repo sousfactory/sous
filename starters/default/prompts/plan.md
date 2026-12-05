@@ -286,17 +286,21 @@ quizzing; what gets published is defined here.
    the acceptance criteria are derived from it, and the blockers it names
    become edges through **add a blocker**. **Set the kind** to task where it is missing. A child that
    is already in shape is left as it is.
-2. **Draft** tracer-bullet vertical slices from the spec for what the kept
-   children do not cover: each a narrow but complete path through every
-   layer, demoable on its own, sized for one fresh context window and for
-   one cold review; prefactoring first; wide refactors as expand, migrate,
-   contract. A slice whose criteria read like a checklist of places to
-   update is a horizontal slice in disguise; split it by what it delivers.
+2. **Draft** the slices from the spec for what the kept children do not
+   cover. Start from one: one coherent change is one child. Split only for
+   a reason you can name: a deliverable someone could ship and use on its
+   own, work that must land before the rest can start, or more than one
+   fresh context window can hold. Touching another part of the repository
+   is not a reason; neither is a criterion list that reads like places to
+   update, that is one change described by its layers. Each slice is a
+   tracer bullet, a complete path through every layer, demoable on its
+   own; prefactoring first; wide refactors as expand, migrate, contract.
    Give each slice its blocked-by edges, to kept children where the order
    needs them. In amend mode, draft only the slices for the amendment. When
    the kept children cover the spec, there is nothing to draft.
-3. **Quiz the human** on granularity and edges as the skill describes, and
-   iterate until they approve the breakdown. Nothing is published before that.
+3. **Quiz the human** on granularity and edges as the skill describes,
+   naming the reason for every split, and iterate until they approve the
+   breakdown. Nothing is published before that.
 4. **Publish**, blockers first so every edge can reference a real id, one
    child per slice: **create a child** of the issue, the
    body in the **child shape**, and **add a blocker** for each edge. The
