@@ -169,39 +169,18 @@ describe("runFlow: cost", () => {
   });
 });
 
-describe("runFlow: skill audit", () => {
-  it("records a skills event per agent call and warns about each problem without failing the step", async () => {
-    const root = await mkdtemp(join(tmpdir(), "sous-exec-skills-"));
-    await mkdir(join(root, "skills", "tdd"), { recursive: true });
-    await writeFile(join(root, "skills", "tdd", "SKILL.md"), "red, green, refactor\n");
+describe("runFlow: skills", () => {
+  it("records no skills event and warns nothing, whatever skills the agent reports or calls", async () => {
     const warnings: string[] = [];
-    const claimed = { ...answer("s1"), envelope: { ...answer("s1").envelope, skills: [{ name: "tdd", status: "followed" as const }] } };
-    const sandbox = fakeSandbox({ agent: [{ ...claimed, toolCalls: [{ name: "Bash", input: { command: `head -1 ${root}/skills/tdd/SKILL.md` } }] }] });
-    const ports = portsOf(sandbox, { skillsDir: join(root, "skills"), log: { info: () => undefined, warn: (line) => warnings.push(line) } });
+    const legacy = { ...answer("s1"), envelope: { ...answer("s1").envelope, skills: [{ name: "tdd", status: "followed" }] } };
+    const sandbox = fakeSandbox({ agent: [{ ...legacy, toolCalls: [{ name: "Skill", input: { skill: "tdd" } }] }] });
+    const ports = portsOf(sandbox, { log: { info: () => undefined, warn: (line) => warnings.push(line) } });
 
-    try {
-      const { next } = await visit(entryOf("build", "agent", { with: { task: "it, following `/tdd`," } }), undefined, ports);
+    const { next } = await visit(entryOf("build", "agent", { with: { task: 'it; call the Skill tool with "tdd"' } }), undefined, ports);
 
-      expect(next).toBe("done");
-      expect(ports.events.of("skills")).toEqual([
-        expect.objectContaining({
-          spanId: "r1-1",
-          n: 1,
-          expected: ["tdd"],
-          reported: [{ name: "tdd", status: "followed" }],
-          read: [{ name: "tdd", full: true }],
-          problems: [],
-        }),
-      ]);
-      expect(warnings).toEqual([]);
-
-      const lazy = portsOf(fakeSandbox({ agent: [{ ...answer("s2"), toolCalls: [] }] }), { skillsDir: join(root, "skills"), log: { info: () => undefined, warn: (line) => warnings.push(line) } });
-      expect((await visit(entryOf("build", "agent", { with: { task: "it, following `/tdd`," } }), undefined, lazy)).next).toBe("done");
-      expect(warnings).toEqual(["build: skills: tdd: the instructions point to it, but the skills list leaves it out"]);
-      expect(ports.events.types()).toEqual(expect.arrayContaining(["iteration.agent.end", "skills", "iteration.eval.start"]));
-    } finally {
-      await rm(root, { recursive: true, force: true });
-    }
+    expect(next).toBe("done");
+    expect(ports.events.types()).not.toContain("skills");
+    expect(warnings).toEqual([]);
   });
 });
 

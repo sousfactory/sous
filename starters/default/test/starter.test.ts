@@ -37,6 +37,7 @@ export const STARTER = [
   "steps/hello-world",
   "steps/tell-a-joke",
   "skills",
+  "skills/INSTALL",
   "skills/sous-plan",
   "skills/sous-run",
   "prompts/plan.md",
@@ -96,5 +97,19 @@ describe("starter", () => {
       const yaml = readFileSync(join(root, "flows", `${name}.yaml`), "utf8").split("\n").filter((line) => !line.trimStart().startsWith("#"));
       expect(yaml.filter((line) => /\bmain\b/.test(line)), name).toEqual([]);
     }
+  });
+});
+
+describe("ctx.skillsDir is gone", () => {
+  /** Every file init copies into a project, tests and installed packages aside. */
+  const shipped = (dir: string): string[] =>
+    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
+      const path = join(dir, e.name);
+      if (e.isDirectory()) return ["node_modules", "test"].includes(e.name) && dir === root ? [] : shipped(path);
+      return [path];
+    });
+
+  it("no shipped file tells an author to use {{ctx.skillsDir}}, which sous validate refuses", () => {
+    for (const file of shipped(root)) expect(readFileSync(file, "utf8"), file).not.toContain("ctx.skillsDir");
   });
 });

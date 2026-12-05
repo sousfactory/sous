@@ -6,9 +6,8 @@
 import type { Git } from "./ports/git.js";
 import type { Tracker } from "./ports/tracker.js";
 import type { Event } from "./session/events.js";
-import type { SkillReport } from "./skills.js";
 
-export type { Git, Tracker, Event, SkillReport };
+export type { Git, Tracker, Event };
 
 export { loadFlow, type LoadedEntry, type Flow, type FlowEntry, type FlowFile, type Route } from "./config/flow.js";
 export { loadStep, type Step, type StepInput } from "./config/step.js";
@@ -26,7 +25,7 @@ export { readSpec, specFromIssue, type Spec, type SpecSource } from "./session/s
  * module may return one. `output` must match the step's `run.output` schema;
  * `commits` lists the shas the step created, oldest first.
  */
-export type Envelope<Output = unknown> = { summary: string; commits: string[]; output: Output; skills?: SkillReport[] };
+export type Envelope<Output = unknown> = { summary: string; commits: string[]; output: Output };
 
 /** The verdict of an eval. `log` is what a retrying agent and a human see, so make it say what to fix. */
 export type EvalResult = { ok: boolean; log: string };
@@ -106,8 +105,6 @@ export type Ctx = {
   readonly spec: string;
   /** Spec folder, relative to the repository root. Assign it to point later steps at another folder. */
   specDir: string;
-  /** Absolute path of the project's skills folder, for pointing an agent at a skill. */
-  readonly skillsDir: string;
   /** Absolute path of the project's templates folder: the shapes a prompt writes (`spec.md`, `child.md`, `task.md`). */
   readonly templatesDir: string;
   /** The entry visited before this one; `null` at the start. */

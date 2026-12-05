@@ -20,11 +20,27 @@ Upstream removed `resolving-merge-conflicts`; the `sync-resolve` step
 carries its conflict-resolution instructions in its own prompt.
 
 The factory does not run `/setup-matt-pocock-skills`: the step prompts supply
-the context those skills expect, and point at the copies under `skills/`
-through `{{ctx.skillsDir}}`. Where a skill says to call the Skill tool with
-"name" (or names `/name`), the prompts send the agent to the vendored
-`skills/<name>/SKILL.md`. Do not hand-edit the vendored files, so a diff
+the context those skills expect, and call each skill through the Skill tool
+("call the Skill tool with "implement""), which reaches the copy `sous init`
+installed from this folder (see below); a skill reaching another one does
+the same. Do not hand-edit the vendored files, so a diff
 against upstream stays clean; re-vendor by copying again.
 
-`sous-plan/` and `sous-run/` are sous's own skills, which `sous init`
-installs into the repository's `.claude/skills/`.
+`sous-plan/` and `sous-run/` are sous's own skills.
+
+## What `sous init` installs
+
+[`INSTALL`](INSTALL) is the list of skills `sous init` installs into the
+repository: one entry per line, `<name>` or `<name> model-invocable`, `#`
+comments and blank lines ignored. Init copies each listed folder whole
+(`SKILL.md` and every file beside it) into the skills folder of every agent
+the flows name: `.claude/skills/` for `claude`, `.agents/skills/` for
+`codex`. A folder here that `INSTALL` does not list is not installed, and a
+starter test fails for a skill folder the list leaves out.
+
+The copies here stay verbatim. An installed copy of an entry marked
+`model-invocable` differs from upstream by the dropped flag lines only: the
+`disable-model-invocation:` line of the `SKILL.md` front matter and the
+`allow_implicit_invocation:` line of `agents/openai.yaml`, so a run can call
+a skill upstream marks user-invoked. Every other entry is installed byte for
+byte, flags included.

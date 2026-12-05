@@ -45,14 +45,14 @@ derive the rest of the spec from what the code shows, not from the claim.
 1. Read the issue, the repository's documented standards (the files
    `CLAUDE.md` or `AGENTS.md` point at, every decision record under
    `docs/adr/`) and the code the issue touches. Cross-check terms and seams
-   against the code as `{{ctx.skillsDir}}/domain-modeling/SKILL.md`
-   describes; do not ask its questions, answer them from the code or record
+   against the code: call the Skill tool with "domain-modeling" and follow
+   it, but do not ask its questions; answer them from the code or record
    them.
-2. Find the questions the way `{{ctx.skillsDir}}/grilling/SKILL.md`
-   finds them, write-only: every place where two readings of the issue lead
+2. Call the Skill tool with "grilling" and find the questions the way it
+   does, write-only: every place where two readings of the issue lead
    to different work is a candidate; apply the two tests above to sort each
    into an assumption or an open question.
-3. Write the spec as `{{ctx.skillsDir}}/to-spec/SKILL.md` writes one:
+3. Call the Skill tool with "to-spec" and write the spec the way it does:
    synthesis, no interview.
 
 ## The file

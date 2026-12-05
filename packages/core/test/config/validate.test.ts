@@ -25,6 +25,7 @@ describe("validateFlowFile", () => {
     ["no-run", ["step"], /no-run\/step\.yaml: neither run nor eval/],
     ["output-schema", ["output-schema"], /run\.output is not a valid JSON Schema: schema is invalid/],
     ["placeholders", ["placeholders"], /placeholder \{\{undeclared\}\} is not a declared input/],
+    ["skills-dir", ["placeholders"], /placeholder \{\{ctx\.skillsDir\}\} is not a declared input/],
     ["prepared", ["output-schema", "placeholders"], /prepare\.output is not a valid JSON Schema[\s\S]*placeholder \{\{prepared\.nope\}\} is not a declared input or a property of prepare\.output/],
     ["with-missing", ["with"], /required input "task" of build is not in with/],
     ["with-unknown", ["with"], /with names "extra", which is not an input of build/],

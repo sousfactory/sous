@@ -1,0 +1,6 @@
+name: skills-dir
+inputs:
+  task: {}
+run:
+  prompt: prompt.md
+  output: { type: object }

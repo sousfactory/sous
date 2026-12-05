@@ -24,8 +24,6 @@ export type CtxDeps = {
   baseBranch: string;
   /** The repository checkout (`merge` squashes there). */
   repoRoot: string;
-  /** Absolute `.sous/skills`. */
-  skillsDir: string;
   /** Absolute `.sous/templates`. */
   templatesDir: string;
   sandbox: Sandbox;
@@ -93,7 +91,6 @@ export const buildCtx = (deps: CtxDeps, state: CtxState, writes?: CtxWrites): Ct
     worktree,
     repoRoot: deps.repoRoot,
     specDir: state.specDir,
-    skillsDir: deps.skillsDir,
     templatesDir: deps.templatesDir,
     previous: state.previous,
     ...(state.iteration !== undefined ? { iteration: state.iteration } : {}),
@@ -123,6 +120,5 @@ export const ctxPlaceholders = (ctx: Ctx): CtxValues => ({
   "ctx.worktree": ctx.worktree,
   "ctx.spec": ctx.spec,
   "ctx.specDir": ctx.specDir,
-  "ctx.skillsDir": ctx.skillsDir,
   "ctx.templatesDir": ctx.templatesDir,
 });

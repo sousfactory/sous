@@ -21,10 +21,8 @@ report.
 
 - The change under discussion is `git diff {{diffRange}}`; its design is
   the spec at the end of these instructions.
-- Follow `{{ctx.skillsDir}}/tdd/SKILL.md` for behaviour changes: a failing test
-  first where a finding points at missing or wrong behaviour. Wherever a
-  skill says to call the Skill tool with "<name>", read and follow
-  `{{ctx.skillsDir}}/<name>/SKILL.md` instead.
+- For behaviour changes, call the Skill tool with "tdd" and follow it: a
+  failing test first where a finding points at missing or wrong behaviour.
 - Do not run the full test suite.
 - Where an acceptance criterion names a full build or the test suite, this
   step's evaluation is the authority: it runs them after you. Do not run them;

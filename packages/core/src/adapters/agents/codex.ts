@@ -2,7 +2,7 @@
  * Codex in `exec` mode with `--json`: one event per line. `thread.started`
  * carries the session id (a thread to Codex), a completed `agent_message`
  * item the prose, a started `command_execution` item the command it runs
- * (Codex has no read tool; the skill audit sees a `cat` as a Bash call), and
+ * (Codex has no read tool; a `cat` is a Bash call in the agent log), and
  * `turn.completed` the usage. A resume is the `resume` subcommand, not a
  * flag.
  */
@@ -26,6 +26,7 @@ const errorMessage = (obj: Record<string, unknown>): string | undefined => {
 
 export const codex: Provider = {
   name: "codex",
+  skillsDir: ".agents/skills",
   buildCommand: ({ model, prompt, resumeSession }) => ({
     argv: ["codex", "exec", ...(resumeSession !== undefined ? ["resume", resumeSession] : []), "--json", "--dangerously-bypass-approvals-and-sandbox", "-m", model, "-"],
     stdin: prompt,

@@ -24,7 +24,6 @@ import type { Persist } from "../session/store.js";
 import { bumpIteration, clearBlocked, iterationOf, logTail, markWorkDone, setSpecDir, setWork, transition } from "../session/update.js";
 import { buildCtx, ctxPlaceholders, type CtxWrites } from "./ctx.js";
 import { AgentOutputError, AgentProcessError, SousError } from "./errors.js";
-import { skillAudit, type SkillAuditor } from "../skills.js";
 import { renderPrompt, retryPrompt } from "./prompt.js";
 import { shellEnv, shellEnvelope } from "./shell.js";
 import { addAgentCost, forgetPrepared, openVisit, scopeKey, stepsOf, updateVisit, type Session } from "./scope.js";
@@ -53,7 +52,6 @@ export type ExecutorPorts = {
   /** `ctx.baseBranch`: the `baseBranch` setting. */
   baseBranch: string;
   /** Absolute paths. */
-  skillsDir: string;
   templatesDir: string;
   logsDir: string;
   /** Fallback for the span's head sha once a step has removed the worktree. */
@@ -189,14 +187,14 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
   const runId = ports.runId ?? "";
   const byId = new Map(flow.steps.map((e) => [e.id, e]));
   const compiled = new Map(flow.steps.map((e) => [e.id, compileEntry(e)]));
-  const { skillsDir, templatesDir } = ports;
+  const { templatesDir } = ports;
 
   let session = initial;
   let work = ports.work;
   let spanCount = 0;
   let spanId = "";
 
-  const deps = { issue: ports.issue, spec: ports.spec(session.specDir), flow: flow.name, branch: session.branch, baseBranch: ports.baseBranch, repoRoot: ports.repoRoot, skillsDir, templatesDir, sandbox, git, tracker, events, repoLock: ports.repoLock };
+  const deps = { issue: ports.issue, spec: ports.spec(session.specDir), flow: flow.name, branch: session.branch, baseBranch: ports.baseBranch, repoRoot: ports.repoRoot, templatesDir, sandbox, git, tracker, events, repoLock: ports.repoLock };
   const ctxFor = (iteration?: number, writes?: CtxWrites): Ctx =>
     buildCtx(deps, { work, specDir: session.specDir, workProgress: session.workProgress, previous: session.previous, ...(iteration !== undefined ? { iteration } : {}) }, writes);
   const scopeFor = (ctx: Ctx, res?: EvalResult, result?: Envelope, prepared?: Prepared): Scope => ({ ctx, steps: stepsOf(session), res, result, prepared });
@@ -255,7 +253,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     n: number,
     prompt: string,
     resumeSession: string | undefined,
-    skills: SkillAuditor,
     prepared: Prepared | undefined,
   ): Promise<Attempt> => {
     const { agent, step } = entry;
@@ -299,7 +296,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
       return { envelope, ...(error.sessionId !== undefined ? { sessionId: error.sessionId } : {}), res: { ok: false, log: failureLog }, failed: true };
     }
 
-    const { envelope, sessionId, usage, costUsd, logPath: path, toolCalls } = result;
+    const { envelope, sessionId, usage, costUsd, logPath: path } = result;
     await emit({
       type: "iteration.agent.end",
       spanId,
@@ -312,11 +309,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
       ...(path !== undefined ? { logPath: path } : {}),
     });
     await afterAgentCall(entry.id, key, sessionId, costUsd);
-    const audit = await skills.check({ reported: envelope.skills, toolCalls, resumed: resumeSession !== undefined });
-    if (audit !== undefined) {
-      await emit({ type: "skills", spanId, n, ...audit });
-      for (const problem of audit.problems) log.warn(`${entry.id}: skills: ${problem}`);
-    }
     const res = await evaluate(step, inputs, n, envelope, prepared);
     return { envelope, ...(sessionId !== undefined ? { sessionId } : {}), res, failed: false };
   };
@@ -398,7 +390,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     const record = session.scopes[key]?.[entry.id];
     const promptAfter = (failedEval?: string): string => renderPrompt(step, inputs, ctxPlaceholders(ctxFor()), prepared?.output, failedEval);
     const prompt = promptAfter();
-    const skills = skillAudit(prompt, skillsDir);
     let iteration = iterationOf(session, entry.id);
     let resumeSession = mode === "continue" ? record?.session : sessionIdOf(c.resume?.(scopeFor(ctxFor())));
     let nextPrompt = prompt;
@@ -417,7 +408,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     while (iteration < max) {
       iteration++;
       log.info(`${entry.id}: iteration ${iteration}/${max}`);
-      const a = await attempt(entry, key, inputs, iteration, nextPrompt, resumeSession, skills, prepared);
+      const a = await attempt(entry, key, inputs, iteration, nextPrompt, resumeSession, prepared);
       await recordOutput(entry.id, key, iteration, a.envelope, a.res, a.sessionId);
       last = { res: a.res, ...(a.failed ? {} : { envelope: a.envelope }), ...withPrepared, iteration, exhausted: false };
       if (a.res.ok) return last;

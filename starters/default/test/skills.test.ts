@@ -3,7 +3,7 @@
  * session, so nothing at run time would notice it losing an intent or a
  * guard rail; these tests pin the parts the CLI and the run phase rely on.
  */
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -106,5 +106,44 @@ describe("the /sous-run skill", () => {
   // Absent until `sous init` installed it; the starter's own checkout has none.
   it.skipIf(!existsSync(join(repoRoot, ".claude", "skills", "sous-run", "SKILL.md")))("the installed skill is the starter's, unchanged", () => {
     expect(readFileSync(join(repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), "utf8")).toBe(text);
+  });
+});
+
+describe("skills/INSTALL, the list sous init installs", () => {
+  const skillsDir = join(root, "skills");
+  const entries = readFileSync(join(skillsDir, "INSTALL"), "utf8")
+    .split("\n")
+    .map((line) => line.replace(/#.*$/, "").trim())
+    .filter((line) => line !== "");
+  const names = entries.map((entry) => entry.split(/\s+/)[0] ?? "");
+
+  it("lists the eleven skills, the four the runs call marked model-invocable", () => {
+    expect(entries).toEqual([
+      "grill-with-docs model-invocable",
+      "to-spec model-invocable",
+      "to-tickets model-invocable",
+      "implement model-invocable",
+      "grilling",
+      "domain-modeling",
+      "tdd",
+      "codebase-design",
+      "code-review",
+      "sous-plan",
+      "sous-run",
+    ]);
+  });
+
+  it("names only folders with a SKILL.md, and every such folder is listed", () => {
+    for (const name of names) expect(existsSync(join(skillsDir, name, "SKILL.md")), `${name}/SKILL.md`).toBe(true);
+    const vendored = readdirSync(skillsDir).filter((name) => existsSync(join(skillsDir, name, "SKILL.md")));
+    expect([...names].sort()).toEqual(vendored.sort());
+  });
+
+  it("is explained in VENDORED.md, with the dropped-lines rule", () => {
+    const vendored = readFileSync(join(skillsDir, "VENDORED.md"), "utf8").replace(/\s+/g, " ");
+    expect(vendored).toContain("`INSTALL`");
+    expect(vendored).toContain("`model-invocable`");
+    expect(vendored).toContain("`disable-model-invocation:`");
+    expect(vendored).toContain("`allow_implicit_invocation:`");
   });
 });

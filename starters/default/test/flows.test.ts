@@ -136,7 +136,7 @@ const setup = async ({ labels, moves = 1, conflict = false, stale = 0, subIssues
     return false;
   };
   const sandbox = fakeSandbox({ worktreePath: worktree, branch: BRANCH, agent: typeof agent === "function" ? agent(git, worktree) : agent, exec });
-  return portsOf(sandbox, { baseBranch, skillsDir: join(root, "skills"), repoRoot, tracker, git, issue: { id: target.id, ref: target.ref, title: target.title, body: target.body, labels: target.labels } });
+  return portsOf(sandbox, { baseBranch, repoRoot, tracker, git, issue: { id: target.id, ref: target.ref, title: target.title, body: target.body, labels: target.labels } });
 };
 
 const sequence = (ports: FakePorts): string[] => ports.transitions.map((t) => t.from);
@@ -244,9 +244,9 @@ describe("feature", () => {
     expect(prompts[0]).toContain("# Check issue #14 against the code");
     expect(prompts[0]).toContain("#14 Issue #14");
     expect(prompts[1]).toContain("#14 Issue #14");
-    // The spec (the file on the branch) and the skills folder come from ctx; rule files are never quoted into the prompt.
+    // The spec (the file on the branch) comes from ctx, the skill is reached through the Skill tool; rule files are never quoted into the prompt.
     expect(prompts[1]).toContain("## Spec (the design of record)\n\n# Spec: Some feature\n");
-    expect(prompts[1]).toContain(`${join(root, "skills")}/implement/SKILL.md`);
+    expect(prompts[1]).toContain('Call the Skill tool with "implement"');
     expect(prompts[1]).not.toContain("### CODING_STANDARDS.md");
     expect(prompts[1]).not.toMatch(/gradle/i);
     expect(prompts[2]).toContain("b14^..HEAD");
@@ -255,7 +255,7 @@ describe("feature", () => {
     expect(prompts[6]).toContain("main...HEAD");
     // No spec file on the checkout: the issue is the spec review-full judges against.
     expect(prompts[6]).toContain("### Acceptance text\n\n# Spec: Some feature\n");
-    expect(prompts[6]).toContain(`${join(root, "skills")}/code-review/SKILL.md`);
+    expect(prompts[6]).toContain('Call the Skill tool with "code-review"');
 
     // The verify checks run three times: after each implement, and in sync's eval after the merge brought main in.
     expect(ports.events.of("prepare.end").map((e) => e.agent)).toEqual(["always", "always", "on-fail", "never"]);

@@ -3,17 +3,19 @@
  * I/O so it is testable without an agent: provider selection, envelope
  * extraction and validation. Prompt and retry texts belong to the executor.
  */
-import type { Agent } from "../config/flow.js";
+import type { Agent, AgentKind } from "../config/flow.js";
 import { validator } from "../config/schema.js";
 import type { Envelope } from "../index.js";
-import { skillsSchema } from "../skills.js";
 import { claude } from "./agents/claude.js";
 import { codex } from "./agents/codex.js";
 import type { Provider } from "./agents/provider.js";
 
 export const RESULT_TAG = "result";
 
-export const selectAgent = ({ kind }: Agent): Provider => (kind === "claude" ? claude : codex);
+/** The provider of every agent kind a flow may name. */
+export const PROVIDERS: Readonly<Record<AgentKind, Provider>> = { claude, codex };
+
+export const selectAgent = ({ kind }: Agent): Provider => PROVIDERS[kind];
 
 export type ParsedEnvelope = { ok: true; envelope: Envelope } | { ok: false; reason: string; rawMatched: string | undefined };
 
@@ -40,12 +42,11 @@ export const unwrapFences = (text: string): string => text.match(/^```(?:json)?\
 /** The envelope schema around a step's `run.output` schema. */
 export const envelopeSchema = (output: Record<string, unknown>): Record<string, unknown> => ({
   type: "object",
-  required: ["summary", "commits", "output", "skills"],
+  required: ["summary", "commits", "output"],
   properties: {
     summary: { type: "string" },
     commits: { type: "array", items: { type: "string" } },
     output,
-    skills: skillsSchema,
   },
 });
 
@@ -71,5 +72,7 @@ export const parseEnvelope = (stdout: string, outputSchema: Record<string, unkno
   }
   const problem = envelopeValidator(outputSchema)(json);
   if (problem !== undefined) return { ok: false, reason: `<${RESULT_TAG}> failed schema validation: ${problem}`, rawMatched: raw };
-  return { ok: true, envelope: json as Envelope };
+  // An agent may still answer with the retired `skills` list: tolerated, never passed on.
+  const { skills: _retired, ...envelope } = json as Envelope & { skills?: unknown };
+  return { ok: true, envelope };
 };

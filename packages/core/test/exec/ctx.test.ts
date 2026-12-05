@@ -30,7 +30,6 @@ describe("ctx", () => {
       branch: "feature/12-some-slug",
       baseBranch: "dev",
       repoRoot: "/repo",
-      skillsDir: "/repo/.sous/skills",
       templatesDir: "/repo/.sous/templates",
       sandbox: fakeSandbox({ worktreePath: worktree, exec: { "git status": ok("clean") } }),
       git: fakeGit(),
@@ -61,7 +60,6 @@ describe("ctx", () => {
       worktree,
       repoRoot: "/repo",
       specDir: "specs/12-some-slug",
-      skillsDir: "/repo/.sous/skills",
       templatesDir: "/repo/.sous/templates",
       previous: "build",
       iteration: 2,
@@ -120,7 +118,6 @@ describe("ctx", () => {
       "ctx.worktree": worktree,
       "ctx.spec": "# Some slug\n\nthe spec\n",
       "ctx.specDir": "specs/12-some-slug",
-      "ctx.skillsDir": d.skillsDir,
       "ctx.templatesDir": d.templatesDir,
     });
     expect(ctxPlaceholders(buildCtx(d, state()))["ctx.work.id"]).toBe("12");

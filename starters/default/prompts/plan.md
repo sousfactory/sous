@@ -135,11 +135,8 @@ Look for an existing spec in the target: `ls -d specs/<ISSUE>-*/ 2>/dev/null`.
 - Read `CODING_STANDARDS.md`, `CONTRIBUTING.md` and every file under
   `docs/adr/` before step 6. They are the source of truth for how code is
   written and verified; the spec must not contradict them.
-<!-- ADAPT: The skills under `.sous/skills/` are vendored from https://github.com/mattpocock/skills (grill-with-docs, grilling, domain-modeling, to-spec, to-tickets; see `.sous/skills/VENDORED.md`); copy them or point at your own. -->
-- Where a vendored skill names another skill, by slash command (`/<name>`)
-  or by telling you to call the Skill tool with its name ("call the Skill
-  tool with "grilling""), use the vendored copy
-  `.sous/skills/<name>/SKILL.md`. The issue, its children and the spec
+<!-- ADAPT: The skills this session calls (grill-with-docs, grilling, domain-modeling, to-spec, to-tickets) are vendored from https://github.com/mattpocock/skills and installed by `sous init` from `.sous/skills/INSTALL` into the agent's skills folder (`.claude/skills/`); list your own there, or replace a vendored copy and re-run init. -->
+- The issue, its children and the spec
   file are the outputs; the kinds are the only classification you ever set.
   Never set a state label: the run phase owns the state labels apart from
   `<labels>:ready` (`sous:ready`), which you set only on a yes at the
@@ -183,13 +180,12 @@ the folder.
 
 ## 6. Clarify
 
-Follow `.sous/skills/grill-with-docs/SKILL.md`. It drives
-`.sous/skills/grilling/SKILL.md` (in rounds: each round asks the whole
-frontier of open decisions, numbered, each with your recommended answer and
-worded so "yes" accepts it; facts are looked up, not asked; until shared
-understanding) and
-`.sous/skills/domain-modeling/SKILL.md` (challenge terms, probe with
-scenarios, cross-check the code).
+Call the Skill tool with "grill-with-docs" and follow it. It drives the
+`grilling` skill (in rounds: each round asks the whole frontier of open
+decisions, numbered, each with your recommended answer and worded so "yes"
+accepts it; facts are looked up, not asked; until shared understanding)
+and the `domain-modeling` skill (challenge terms, probe with scenarios,
+cross-check the code).
 
 - Grill the intent from the issue body and the conversation until the design
   is crisp. Resolve every open question now; the run phase is headless and
@@ -198,9 +194,9 @@ scenarios, cross-check the code).
   conversation adds no scope, skip step 7 and go to step 8, which still
   checks the children or the criteria. Do not invent an amendment.
 - Record durable decisions as ADRs in `docs/adr/` using
-  `.sous/skills/domain-modeling/ADR-FORMAT.md` (next free number,
-  short), and new domain terms in the glossary per
-  `.sous/skills/domain-modeling/GLOSSARY-FORMAT.md`. Offer an ADR only
+  the ADR format, `ADR-FORMAT.md` beside the `domain-modeling` skill (next
+  free number, short), and new domain terms in the glossary per the
+  glossary format, `GLOSSARY-FORMAT.md` beside it. Offer an ADR only
   when the decision is hard to reverse, surprising without context, and the
   result of a real trade-off.
 - If the grilling sharpened the problem statement, you may
@@ -211,7 +207,7 @@ scenarios, cross-check the code).
 
 ## 7. Spec
 
-Follow `.sous/skills/to-spec/SKILL.md`: no further interview, synthesise
+Call the Skill tool with "to-spec" and follow it: no further interview, synthesise
 what was discussed, confirm the test seams with the human, then write the spec.
 The spec is a file, not a tracker entry.
 
@@ -233,8 +229,8 @@ only the new scope. Existing text stays untouched.
 
 ### Features
 
-Follow `.sous/skills/to-tickets/SKILL.md` for drafting and quizzing; what
-gets published is defined here.
+Call the Skill tool with "to-tickets" and follow it for drafting and
+quizzing; what gets published is defined here.
 
 1. **Reconcile the existing children.** **List the children** of the issue
    and read each one. A closed child, or one carrying a state label, is

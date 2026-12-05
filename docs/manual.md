@@ -54,7 +54,9 @@ definitions-only `.sous/`, written by `sous init --no-install <path>` from
 the home repository: flows, steps, prompts, trackers and `sous.yaml` with
 its `engine:` range, no wrapper and no install. Its `package.json` stays
 for the editor and the project's tests, an `npm install` away when you
-author steps there.
+author steps there. Skills live per served repository: `init` installs
+them into that repository's `.claude/skills/` (and `.agents/skills/` for
+Codex), where its agents run; the home repository holds none.
 
 ### Prerequisites
 
@@ -131,9 +133,17 @@ npx sous init
    non-empty `.sous/` unless `--force`);
 2. writes `.sous/.gitignore` with `logs/`, `runs/`, `locks/`, `worktrees/` and `node_modules/`,
    and `engine: ^<version>` of the engine that ran it into `.sous/sous.yaml`;
-3. copies `.sous/skills/sous-plan` and `.sous/skills/sous-run` to
-   `.claude/skills/`, so `/sous-plan` and `sous-run` are available in
-   Claude Code;
+3. installs the skills `.sous/skills/INSTALL` lists (one `<name>` or
+   `<name> model-invocable` per line) into the skills folder of every agent
+   provider the flows name: `.claude/skills/` for `claude`, `.agents/skills/`
+   for `codex` (`.claude/skills/` alone when there are no flows). Each
+   listed folder is copied whole; for an entry marked `model-invocable` the
+   `disable-model-invocation:` line of `SKILL.md` and the
+   `allow_implicit_invocation:` line of `agents/openai.yaml` are dropped, so
+   a run can call it. A starter without `skills/INSTALL` installs no skill;
+   an entry naming no folder of `skills/`, or a skill folder the repository
+   already has, stops init before it writes anything (`--force` replaces
+   such a folder whole). `/sous-plan` and `sous-run` are among the listed skills;
 4. runs `npm install` in `.sous/`;
 5. prints the checklist.
 
@@ -148,8 +158,8 @@ What the repository looks like afterwards:
 
 ```
 your-project/
-├── .claude/skills/sous-plan/     # the planning skill, copied by init from .sous/skills/sous-plan
-├── .claude/skills/sous-run/      # the run skill, copied by init from .sous/skills/sous-run
+├── .claude/skills/<name>/        # every skill .sous/skills/INSTALL lists, sous-plan and sous-run among them; installed by init
+├── .agents/skills/<name>/        # the same for codex, only when a flow names a codex agent
 ├── specs/<id>-<slug>/spec.md     # written by /sous-plan; the specsDir setting, ../specs from .sous
 └── .sous/
     ├── .gitignore                # written by init: logs/, runs/, locks/, worktrees/, node_modules/
@@ -176,7 +186,7 @@ your-project/
     │   ├── merge/
     │   ├── hello-world/
     │   └── tell-a-joke/
-    ├── skills/                   # vendored skills (VENDORED.md names source and license), sous-plan/ and sous-run/
+    ├── skills/                   # vendored skills (VENDORED.md names source and license), sous-plan/ and sous-run/; INSTALL lists what init installs
     ├── prompts/plan.md           # the procedure /sous-plan follows; ADAPT notes mark what to change
     ├── trackers/<tracker>.md     # github, beads, local: the tracker's verbs for the plan prompt
     ├── templates/                # spec.md, spec-amendment.md, child.md, task.md: the shapes the prompts write
@@ -546,7 +556,6 @@ JavaScript, compiled once, not sandboxed.
 | `ctx.worktree` | absolute worktree path | `{{ctx.worktree}}` | ✓ | ✓ | ✓ |
 | `ctx.spec` | the spec as markdown: `spec.md` from the spec folder in the worktree as it stands when the step starts, else the issue's title and body | `{{ctx.spec}}` | ✓ | ✓ | ✓ |
 | `ctx.specDir` | spec folder, relative to the repository | `{{ctx.specDir}}` | ✓ assignable | ✓ | ✓ |
-| `ctx.skillsDir` | absolute `skills/` path | `{{ctx.skillsDir}}` | ✓ | ✓ | ✓ |
 | `ctx.templatesDir` | absolute `templates/` path: the shapes a prompt writes (`spec.md`, `child.md`, `task.md`) | `{{ctx.templatesDir}}` | ✓ | ✓ | ✓ |
 | `ctx.flow`, `ctx.branch`, `ctx.previous` | flow name, run branch, entry visited before | — | ✓ | ✓ | ✓ |
 | `ctx.baseBranch` | the `baseBranch` setting ([chapter 9](#9-settings-sousyaml)): the branch the worktree forks from, which the starter flows sync from, review against and merge onto | — | ✓ | ✓ | ✓ |
@@ -599,8 +608,9 @@ retried also with `loop: false`.
 ### 8.2 Output contract
 
 The engine appends to every prompt: answer with one `<result>{ summary,
-commits, output, skills }</result>` block, `output` matching the printed
-`run.output` schema. Retry and correction prompts are engine templates.
+commits, output }</result>` block, `output` matching the printed
+`run.output` schema. An envelope that still carries the retired `skills`
+list is accepted and the list ignored. Retry and correction prompts are engine templates.
 
 ### 8.3 Sandbox and logs
 
@@ -624,13 +634,38 @@ one line per tool call, not the raw stream; the event log records the path.
 
 ### 8.4 Skills
 
-Prompts point to skills by path (`{{ctx.skillsDir}}/tdd/SKILL.md`) or name
-(`/tdd`). The agent must list in `skills` every skill it was pointed to or
-used, as `followed`, `not-applicable` or `skipped` with a reason. The
-engine compares that with the skills the prompt reaches and the reads in
-the agent's tool calls; mismatches are warnings only.
+Prompts reach a skill the way its author wrote it: "call the Skill tool
+with "tdd"", which finds the copy `sous init` installed into the agent's
+skills folder. Skills that call each other do so the same way, so the
+vendored text needs no translation and a prompt changes only to override
+what a skill does. The agent log shows every call as one line,
+`Skill(tdd)`; the engine does not check which skills an agent used.
 
-`sous init` installs two skills of sous's own into `.claude/skills/`:
+Four vendored skills are marked user-invoked upstream
+(`disable-model-invocation: true`), and the Skill tool refuses those
+unless the human typed `/<name>`. An entry of `skills/INSTALL` marked
+`model-invocable` is therefore installed without that line of its
+`SKILL.md` front matter and without the `allow_implicit_invocation:` line
+of its `agents/openai.yaml`, so a headless step and the `/sous-plan`
+session can call it; everything else is copied byte for byte, and
+`.sous/skills/` keeps the verbatim upstream text.
+
+A personal skill beats a project skill of the same name: Claude Code
+loads `~/.claude/skills/<name>` instead of the `.claude/skills/<name>`
+`sous init` installed, so a hand-copied `tdd` in the home directory is
+what "call the Skill tool with "tdd"" reaches, not the pinned copy.
+Plugin skills never conflict, since their names carry the plugin's
+prefix; install Matt Pocock's skills for your own sessions as the plugin
+rather than as copies under `~/.claude/skills/`. `sous validate` checks
+the skills `skills/INSTALL` lists and prints two warnings, neither of
+which changes its exit code: `warning: ~/.claude/skills/<name> shadows
+.claude/skills/<name>; Claude Code prefers the personal copy` for a
+listed skill the home directory also holds, and `warning:
+.claude/skills/<name> missing; run sous init` for a listed skill absent
+from the skills folder of an agent the flows name (`.agents/skills/` for
+Codex). Without a list it says nothing about skills.
+
+Among the skills it installs, `sous init` puts two of sous's own into `.claude/skills/`:
 `/sous-plan` ([how-to 17](#17-adapt-the-plan-phase)) and `sous-run`, the
 bridge between a Claude Code session and the CLI. The model invokes
 `sous-run` when the human talks about the factory or a run in plain words
@@ -850,8 +885,9 @@ continue.
 
 `events.jsonl` is append-only observability: `run.start/end`,
 `span.open/close` (one span per visit), `prepare.start/end`,
-`iteration.agent.start/end`, `iteration.eval.start/end`, `output` and
-`skills`. `sous status` and `sous ui` fold it into a timeline.
+`iteration.agent.start/end`, `iteration.eval.start/end` and `output`.
+`sous status` and `sous ui` fold it into a timeline; the `skills` events
+an older engine wrote are skipped.
 `iteration.agent.end` carries the call's `usage` and its `costUsd` when
 the agent CLI reported one; a call that reported none has no `costUsd`,
 never `0`. The timeline sums each span and each run segment from these.
@@ -931,7 +967,7 @@ changes nothing). Everything else on the tracker, such as the
 ## 12. CLI
 
 ```
-sous init [--starter <dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, add the /sous-plan and /sous-run skills, print the checklist; --no-install: definitions only
+sous init [--starter <dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, install the skills skills/INSTALL lists, print the checklist; --no-install: definitions only
 sous run <issue | name#issue> [--flow <name>] [--restart]  # validate, then start or continue; <issue> is the tracker's id (96, #96, a bead id), passed on as typed but for one leading #; name#issue, in a home repository (repos:) only: that entry's tracker alone
 sous status [<issue>] [--json]        # the factory overview, or one issue's session facts and timeline; --json: the same as one JSON document
 sous graph <flow>                     # Mermaid diagram from the YAML
@@ -1091,8 +1127,8 @@ A script that prints one JSON line, `{"count": 3}`, is read as
 The starter's `tell-a-joke` is the smallest example: `prompt.md` with
 `{{topic}}`, a `run.output` schema the agent must answer in, and
 `eval.ts` checking what a schema cannot. The prompt names the task, the
-rules (`do not touch GitHub`, `never push`) and the skill to follow by
-path, `{{ctx.skillsDir}}/<skill>/SKILL.md`; the output contract is added
+rules (`do not touch GitHub`, `never push`) and the skill to follow,
+"call the Skill tool with "<skill>""; the output contract is added
 by the engine, so the prompt does not repeat it.
 
 ```ts
@@ -1638,22 +1674,24 @@ session's `history` is the step sequence; `ports.tracker.comments`,
 
 **Files:** `skills/` (everything but `sous-plan/` and `sous-run/` is vendored from
 [mattpocock/skills](https://github.com/mattpocock/skills), MIT),
-`skills/VENDORED.md` (source commit and the table of who uses what).
+`skills/VENDORED.md` (source commit and the table of who uses what),
+`skills/INSTALL` (the skills `init` installs).
 
-The prompts reach a skill by path, `{{ctx.skillsDir}}/<skill>/SKILL.md`,
-and `test/prompts.test.ts` pins which prompt points at which skill and
-which files `plan.md` sends the session to. To update: copy the upstream
-folders over the vendored ones verbatim, note the commit in
-`VENDORED.md`. To replace one: write the skill in its folder, keep the
-file name `SKILL.md`, and adjust the prompt's overrides where it says
-what to skip or change in the skill.
-
-A skill reaches another one by slash command (`/<name>`) or by saying
-"call the Skill tool with "<name>"". The run phase's agents have no Skill
-tool for the vendored copies, so the `implement` and `fix` prompts map
-either form to `{{ctx.skillsDir}}/<name>/SKILL.md`, and `plan.md` maps it
-to `.sous/skills/<name>/SKILL.md`; a skill one of them names this way
-(`tdd` names `codebase-design`) is vendored beside it. Upstream dropped
+The prompts reach a skill the way its author wrote it, "call the Skill
+tool with "<skill>"", and so does one skill reaching another (`implement`
+reaches `tdd`, `tdd` reaches `codebase-design`); the agent finds the copy
+`sous init` installed into `.claude/skills/` (`.agents/skills/` for
+Codex). `test/prompts.test.ts` pins which prompt calls which skill. To
+update a vendored skill: copy the upstream folder over the vendored one
+verbatim, note the commit in `VENDORED.md`, and re-run init so the
+installed copy follows: `sous init --force --starter <dir>` from a
+starter that carries the new copy (`--force` copies the starter over
+`.sous/`), or the same copy by hand into `.claude/skills/<name>/`,
+dropping the two flag lines for a `model-invocable` entry. No prompt
+changes. To replace one: write the skill in its folder, keep the file
+name `SKILL.md`, list it in `INSTALL`, re-run init, and adjust the
+prompt's overrides where it says what to skip or change in the skill. A
+skill one of them reaches is vendored and listed beside it. Upstream dropped
 `resolving-merge-conflicts`; the `sync-resolve` prompt carries its
 conflict-resolution steps itself.
 
@@ -1677,6 +1715,7 @@ commits the rename with the spec. Nothing renames it before that.
 | `sous run: engine 0.9.1 does not satisfy engine: ^0.8.0 of …` (or `sous watch: …`) | The repository's definitions were written for other engine versions. Run it with an engine in the range (its own `./sous`, or install that version), or, once the flows and steps work on this engine, widen `engine:` in `sous.yaml`; [chapter 9](#9-settings-sousyaml). |
 | `sous run: … states no engine: range in sous.yaml; add engine: ^0.9.1` (or `sous watch: …`, or `engine: "…" is not a semver range`) | Every project needs the key, `sous run`, `sous watch` and `sous validate` alike. Add the line the message names to `.sous/sous.yaml`, or correct the value; [chapter 9](#9-settings-sousyaml). |
 | `package.json: package: … load as CommonJS …` from `sous validate` | Steps and tracker modules are ES modules: add `"type": "module"` to `.sous/package.json`, or create it with that line; [chapter 5](#5-steps). |
+| `warning: ~/.claude/skills/tdd shadows .claude/skills/tdd; Claude Code prefers the personal copy` from `sous validate` | A personal copy of a listed skill sits in the home directory, and Claude Code loads it instead of the one `sous init` installed. Remove or rename `~/.claude/skills/tdd`; for your own sessions install the skills as the plugin, whose skills never conflict; [§ 8.4](#84-skills). |
 | `validate: … input "x" has no placeholder in the prompt` | Every declared input must be used; add `{{x}}` to the prompt or mark the input `prompt: false` when prepare or eval reads it. |
 | `validate: route to "…" names no step id` / `the last route must be an else` | Routes need an existing target and a fallthrough; see [chapter 6](#6-flows). |
 | `sous run: issue 42 is in several trackers; name the entry: sous run web#42, …` | In a home repository more than one entry's tracker holds that number open. Type the qualified form for the entry you mean; [chapter 21](#21-multi-repo-setup) describes the lookup. |

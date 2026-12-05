@@ -10,6 +10,9 @@ import { PROJECT_DIR, repoRootOf } from "../root.js";
 import { useRunningEngine } from "../exec/imports.js";
 import { loadTracker } from "../tracker.js";
 import { messageOf } from "../config/schema.js";
+import { homedir } from "node:os";
+import { PROVIDERS } from "../adapters/agent.js";
+import { agentKindsOf, INSTALL_FILE, parseInstall } from "./init.js";
 
 export type ValidateDeps = {
   root: string;
@@ -17,6 +20,8 @@ export type ValidateDeps = {
   err: (line: string) => void;
   /** The running engine's version, checked against `engine:`; injectable for tests. */
   engineVersion?: string;
+  /** The home directory whose `.claude/skills/` may shadow an installed skill; `os.homedir()` by default. */
+  homeDir?: string;
 };
 
 export const USAGE = "usage: sous validate";
@@ -110,6 +115,40 @@ const checkModuleType = (root: string): ValidationError | undefined => {
   return type === "module" ? undefined : { file, rule: "package", message: `"type" is not "module", ${COMMONJS}; add "type": "module" to ${PROJECT_DIR}/package.json` };
 };
 
+/**
+ * Warnings on the skills `skills/INSTALL` lists, as `init` installs them:
+ * a personal copy under the home's `.claude/skills/` that Claude Code
+ * prefers over the project's, and a listed skill missing from the skills
+ * folder of an agent kind the flows name. No list, no warning; an
+ * unreadable `sous.yaml` is `validateProject`'s to report.
+ */
+const checkSkills = async (root: string, home: string): Promise<string[]> => {
+  let settings;
+  try {
+    settings = loadSettings(join(root, SETTINGS_FILE));
+  } catch {
+    return [];
+  }
+  const skills = resolve(root, settings.skillsDir);
+  const file = join(skills, INSTALL_FILE);
+  if (!existsSync(file)) return [];
+  const install = parseInstall(readFileSync(file, "utf8"), relative(root, file), skills);
+  if ("errors" in install) return install.errors.map((line) => `warning: ${line}`);
+  const repoRoot = repoRootOf(root);
+  const warnings: string[] = [];
+  const personal = join(".claude", "skills");
+  for (const { name } of install.entries) {
+    if (existsSync(join(home, personal, name))) warnings.push(`warning: ~/${personal}/${name} shadows ${personal}/${name}; Claude Code prefers the personal copy`);
+  }
+  for (const kind of await agentKindsOf(resolve(root, settings.flowsDir))) {
+    const folder = PROVIDERS[kind].skillsDir;
+    for (const { name } of install.entries) {
+      if (!existsSync(join(repoRoot, folder, name, "SKILL.md"))) warnings.push(`warning: ${folder}/${name} missing; run sous init`);
+    }
+  }
+  return warnings;
+};
+
 export const validateCommand = async (args: readonly string[], deps: ValidateDeps): Promise<number> => {
   if (args.length > 0) {
     deps.err(USAGE);
@@ -125,6 +164,7 @@ export const validateCommand = async (args: readonly string[], deps: ValidateDep
   const moduleType = checkModuleType(deps.root);
   if (moduleType !== undefined) report.errors.push(moduleType);
   for (const e of report.errors) deps.err(formatError(deps.root, e));
+  for (const warning of await checkSkills(deps.root, deps.homeDir ?? homedir())) deps.out(warning);
   if (report.note !== undefined) deps.out(`note: ${report.note}`);
   if (report.errors.length > 0) {
     deps.err(`${report.errors.length} error(s)`);

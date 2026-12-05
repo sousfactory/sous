@@ -6,7 +6,6 @@
 import type { Step } from "../config/step.js";
 import { renderPlaceholders, type CtxValues } from "../expr/compile.js";
 import type { Inputs } from "../index.js";
-import { SKILLS_CONTRACT, SKILLS_CONTRACT_LINE } from "../skills.js";
 
 /** Appended to every agentic prompt, so the agent knows the `<result>` envelope and the step's output schema. */
 export const outputContract = (output: Record<string, unknown>): string =>
@@ -20,10 +19,7 @@ export const outputContract = (output: Record<string, unknown>): string =>
     '  "summary": "two to five sentences on what you did and what you left open",',
     '  "commits": ["full sha of every commit you made, oldest first"],',
     '  "output": <value matching the JSON Schema below>,',
-    SKILLS_CONTRACT_LINE,
     "}</result>",
-    "",
-    SKILLS_CONTRACT,
     "",
     JSON.stringify(output, null, 2),
   ].join("\n");
@@ -72,7 +68,7 @@ export const retryPrompt = (log: string): string =>
     "```",
     "",
     "Fix it, re-run the checks, commit, and answer again with the same",
-    "`<result>{ … }</result>` block as before (summary, commits, output, skills).",
+    "`<result>{ … }</result>` block as before (summary, commits, output).",
     "The rules of the original instructions still apply: current branch only,",
     "no push, clean working tree before answering.",
   ].join("\n");

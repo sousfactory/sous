@@ -32,6 +32,8 @@ export type StreamEvent =
 export type Provider = {
   /** The agent's name in error messages: `claude exited with code 1`. */
   name: string;
+  /** Where the agent CLI finds a repository's skills, relative to its root: `sous init` installs the listed skills there. */
+  skillsDir: string;
   buildCommand(req: CommandRequest): AgentCommand;
   /** The events of one stdout line; none for a line that is not the CLI's JSON. */
   parseLine(line: string): StreamEvent[];

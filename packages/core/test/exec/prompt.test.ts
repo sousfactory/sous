@@ -1,7 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { failedEvalSection, invalidOutputPrompt, outputContract, renderPrompt, retryPrompt } from "../../src/exec/prompt.js";
 import { stepOf } from "../fakes/executor.js";
-import { SKILLS_CONTRACT, SKILLS_CONTRACT_LINE } from "../../src/skills.js";
 
 const ctx = { "ctx.issue.id": "12", "ctx.issue.ref": "#12", "ctx.work.id": "14", "ctx.worktree": "/wt", "ctx.specDir": "specs/12-x" };
 
@@ -21,10 +20,7 @@ describe("renderPrompt", () => {
         '  "summary": "two to five sentences on what you did and what you left open",',
         '  "commits": ["full sha of every commit you made, oldest first"],',
         '  "output": <value matching the JSON Schema below>,',
-        SKILLS_CONTRACT_LINE,
         "}</result>",
-        "",
-        SKILLS_CONTRACT,
         "",
         JSON.stringify({ type: "object", properties: { ok: { type: "boolean" }, log: { type: "string" } } }, null, 2),
         "",
@@ -97,7 +93,7 @@ describe("retryPrompt", () => {
         "```",
         "",
         "Fix it, re-run the checks, commit, and answer again with the same",
-        "`<result>{ … }</result>` block as before (summary, commits, output, skills).",
+        "`<result>{ … }</result>` block as before (summary, commits, output).",
         "The rules of the original instructions still apply: current branch only,",
         "no push, clean working tree before answering.",
       ].join("\n"),

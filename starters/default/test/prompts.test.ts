@@ -83,13 +83,13 @@ describe("step prompts", () => {
     }
   });
 
-  it("the project prompts are a thin layer over the skills: point at the skill via ctx.skillsDir, keep the autonomous-agent rules, repeat no repository document", () => {
-    const SKILL: Record<string, string> = { implement: "implement/SKILL.md", review: "code-review/SKILL.md", fix: "tdd/SKILL.md" };
+  it("the project prompts are a thin layer over the skills: reach the skill through the Skill tool, keep the autonomous-agent rules, repeat no repository document", () => {
+    const SKILL: Record<string, string> = { implement: "implement", review: "code-review", fix: "tdd" };
     for (const name of ["implement", "review", "fix"]) {
       const step = loadStep(join(root, "steps", name));
       if (step.run?.kind !== "prompt") throw new Error(`${name} is not a prompt step`);
       const text = step.run.prompt;
-      expect(text, `${name}: points at the vendored skill`).toContain(`{{ctx.skillsDir}}/${SKILL[name]}`);
+      expect(text.replace(/\s+/g, " "), `${name}: calls its skill`).toContain(`the Skill tool with "${SKILL[name]}"`);
       expect(text, `${name}: keeps the no-tracker rule`).toMatch(/issue tracker/);
       expect(text, `${name}: the output contract is core's`).not.toMatch(/<result>|Output contract/);
       expect(text, `${name}: no label names`).not.toMatch(/sous:|fcli:/);
@@ -151,16 +151,8 @@ const PLANS: [string, string, string][] = [["plan.md", plan, "REF"]];
 /** The verbs the plan prompt uses in bold; every tracker sheet defines each of them. */
 const TRACKER_VERBS = ["Read the issue", "Parent of the issue", "List the children", "Create the issue", "Set the kind", "Update the body", "Create a child", "Add a blocker", "Set the acceptance criteria", "Set the repo label", "Set ready"];
 
-/** Vendored skill files the prompt must send the session to. */
-const REQUIRED_SKILLS = [
-  ".sous/skills/grill-with-docs/SKILL.md",
-  ".sous/skills/grilling/SKILL.md",
-  ".sous/skills/domain-modeling/SKILL.md",
-  ".sous/skills/domain-modeling/ADR-FORMAT.md",
-  ".sous/skills/domain-modeling/GLOSSARY-FORMAT.md",
-  ".sous/skills/to-spec/SKILL.md",
-  ".sous/skills/to-tickets/SKILL.md",
-];
+/** The skills the plan prompt calls through the Skill tool, in its steps 6, 7 and 8. */
+const REQUIRED_SKILLS = ["grill-with-docs", "to-spec", "to-tickets"];
 
 const template = (name: string): string => readFileSync(join(root, "templates", `${name}.md`), "utf8");
 
@@ -197,9 +189,36 @@ describe("the prompts agree with the vendored skills' wording", () => {
     }
   });
 
-  it("implement and fix map a call of the Skill tool to the vendored copy", () => {
-    for (const name of ["implement", "fix"]) expect(flat(prompt(name)), name).toContain('call the Skill tool with "<name>"');
-    for (const name of ["implement", "fix"]) expect(prompt(name), name).toContain("{{ctx.skillsDir}}/<name>/SKILL.md");
+  it("each agentic step reaches its skills through the Skill tool, the way their authors wrote it, and never by path", () => {
+    const SKILLS: Record<string, string[]> = { implement: ["implement"], fix: ["tdd"], review: ["code-review"], plan: ["domain-modeling", "grilling", "to-spec"], "sync-resolve": [] };
+    for (const [name, skills] of Object.entries(SKILLS)) {
+      const text = prompt(name);
+      for (const skill of skills) expect(flat(text), `${name} calls ${skill}`).toContain(`the Skill tool with "${skill}"`);
+      if (skills.length === 0) expect(text, `${name} names no skill`).not.toMatch(/Skill tool|skill/i);
+    }
+  });
+
+  it("no starter prompt reaches a skill by path or maps a Skill tool call or /<name> to a file", () => {
+    const files = [...readdirSync(join(root, "steps"), { withFileTypes: true }).filter((d) => d.isDirectory()).map((d) => join(root, "steps", d.name, "prompt.md")), ...readdirSync(join(root, "prompts")).map((f) => join(root, "prompts", f))].filter((f) => existsSync(f));
+    for (const file of files) {
+      const text = flat(readFileSync(file, "utf8"));
+      expect(text, file).not.toContain("{{ctx.skillsDir}}");
+      expect(text, file).not.toMatch(/SKILL\.md/);
+      expect(text, file).not.toMatch(/the Skill tool with "<name>"|`\/<name>`/);
+    }
+  });
+
+  it("implement and fix keep the overrides that change behaviour", () => {
+    const implement = flat(prompt("implement"));
+    expect(implement).toMatch(/the acceptance criteria are the pre-agreed seams; do not ask for confirmation/);
+    expect(implement).toMatch(/do not run the full test suite/);
+    expect(implement).toMatch(/Run single test classes/);
+    expect(implement).toMatch(/Do not touch the issue tracker/);
+    expect(flat(prompt("fix"))).toMatch(/Do not run the code-review skill/);
+  });
+
+  it("review keeps no tracker and no /setup-* command", () => {
+    expect(flat(prompt("review"))).toMatch(/do not look for an issue tracker and do not run any `\/setup-\*` command/);
   });
 
   it("implement skips the skill's ticket fetch and its final code-review", () => {
@@ -223,12 +242,13 @@ describe("the prompts agree with the vendored skills' wording", () => {
     expect(text).toMatch(/Never `git merge --abort`/);
   });
 
-  it("plan.md grills in rounds, maps the Skill tool and reads an older CONTEXT.md as the glossary", () => {
+  it("plan.md grills in rounds, maps no Skill tool call to a file and reads an older CONTEXT.md as the glossary", () => {
     const text = flat(plan);
     expect(text).not.toMatch(/one question at a time/);
     expect(text).toMatch(/in rounds/);
     expect(text).toMatch(/worded so "yes" accepts it/);
-    expect(text).toMatch(/call the Skill tool with its name/);
+    expect(text).not.toMatch(/call the Skill tool with its name|by slash command/);
+    expect(text).toMatch(/installed by `sous init` from `\.sous\/skills\/INSTALL`/);
     expect(text).toMatch(/Where `GLOSSARY\.md` \(`GLOSSARY-MAP\.md`\) is missing and the old file exists, read the old file as the glossary/);
     expect(plan.match(/CONTEXT\.md/g)?.length, "CONTEXT.md only in the older-glossary note").toBe(2);
   });
@@ -254,15 +274,17 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text).toContain("github.com/sousfactory/sous/blob/main/docs/manual.md");
   });
 
-  it("points at every vendored skill it relies on", () => {
-    for (const path of REQUIRED_SKILLS) expect(text, `missing reference to ${path}`).toContain(path);
+  it("calls every vendored skill it relies on through the Skill tool, and names the ADR and glossary formats beside domain-modeling", () => {
+    for (const skill of REQUIRED_SKILLS) expect(flat, `does not call ${skill}`).toContain(`the Skill tool with "${skill}"`);
+    expect(flat).toMatch(/`ADR-FORMAT\.md` beside the `domain-modeling` skill/);
+    expect(flat).toMatch(/`GLOSSARY-FORMAT\.md` beside it/);
+    for (const file of ["ADR-FORMAT.md", "GLOSSARY-FORMAT.md"]) expect(existsSync(join(root, "skills", "domain-modeling", file)), file).toBe(true);
   });
 
-  it("references only skill paths that exist under .sous/skills/", () => {
+  it("names no path into a skill folder under .sous/skills/; the list init installs from is the one path there", () => {
+    expect(text).not.toMatch(/\.sous\/skills\/[\w-]+\//);
     const referenced = [...new Set([...text.matchAll(/\.sous\/skills\/[\w./-]+/g)].map((m) => m[0]))];
-    expect(referenced.length).toBeGreaterThanOrEqual(REQUIRED_SKILLS.length);
-    // `.sous/` is this folder, whatever it is called in a checkout of the starter itself.
-    for (const path of referenced) expect(existsSync(join(root, path.replace(/^\.sous\//, ""))), `${path} does not exist`).toBe(true);
+    expect(referenced).toEqual([".sous/skills/INSTALL"]);
   });
 
   it("writes the spec, the children and a task's criteria in the shape of the templates, and names no heading list of its own", () => {

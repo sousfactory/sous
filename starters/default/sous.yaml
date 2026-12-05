@@ -16,6 +16,6 @@ uiPort: 4680                                      # sous ui listens on 127.0.0.1
 specsDir: ../specs                                # <specsDir>/<issue>-<slug>/spec.md, written by /sous-plan
 flowsDir: flows                                   # <flowsDir>/<name>.yaml, the flows `sous run` starts
 stepsDir: steps                                   # <stepsDir>/<name>/step.yaml; `uses: <name>` in a flow
-skillsDir: skills                                 # vendored skills; {{ctx.skillsDir}} in prompts
+skillsDir: skills                                 # vendored skills; init installs the ones <skillsDir>/INSTALL lists
 logsDir: logs                                     # gitignored; one agent log per step iteration under <logsDir>/<issue>/
 runsDir: runs                                     # gitignored; session.json and events.jsonl under <runsDir>/<issue>/

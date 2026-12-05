@@ -1,0 +1,9 @@
+entry: bad
+steps:
+  - id: bad
+    uses: skills-dir
+    agent: { kind: claude, model: m }
+    with: { task: x }
+    routes:
+      - to: done
+        else: true

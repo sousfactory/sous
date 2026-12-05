@@ -9,6 +9,38 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Changed
 
+- **`sous init` installs the skills `skills/INSTALL` lists, not just
+  `/sous-plan` and `sous-run`.** One entry per line, `<name>` or
+  `<name> model-invocable`; each listed folder goes whole into the skills
+  folder of every agent the flows name (`.claude/skills/` for `claude`,
+  `.agents/skills/` for `codex`). An entry marked `model-invocable` is
+  installed without its `disable-model-invocation:` and
+  `allow_implicit_invocation:` lines. A starter without the list installs
+  no skill; an entry naming a missing folder, or a skill folder the
+  repository already has (unless `--force`, which replaces it whole), stops
+  init before it writes.
+- **Prompts reach a skill through the Skill tool; `ctx.skillsDir` is
+  gone.** The starter's prompts say "call the Skill tool with "<skill>""
+  and reach the copy `init` installed, instead of a `SKILL.md` path; the
+  rules that mapped a Skill tool call or `/<name>` to a file are gone, the
+  overrides that change behaviour stay. A prompt still using
+  `{{ctx.skillsDir}}` fails `sous validate` like any unknown placeholder:
+  replace it with the Skill tool wording. The `skillsDir` setting stays,
+  as the folder `init` installs from.
+- **The skill audit and the `skills` envelope field are gone.** The
+  output contract asks for `summary`, `commits` and `output` only; an
+  agent that still answers with a `skills` list is accepted and the list
+  ignored. No run writes a `skills` event and none warns about skills
+  anymore; the agent log's one line per tool call names every Skill call.
+  `sous status` and `sous ui` skip the `skills` events of older run
+  records. A step module or test that built an `Envelope` with `skills`
+  drops the field; `SkillReport` is no longer exported.
+- **`sous validate` warns about the listed skills.** `warning:
+  ~/.claude/skills/<name> shadows .claude/skills/<name>; Claude Code
+  prefers the personal copy` for a listed skill the home directory also
+  holds, and `warning: .claude/skills/<name> missing; run sous init` for
+  one absent from an agent's skills folder. Both leave the exit code at 0;
+  without `skills/INSTALL` validate says nothing about skills.
 - **Starter: the vendored skills are re-vendored from mattpocock/skills
   `72188b2` (2026-12-04), was `ed37663`.** Copy `.sous/skills/` from the
   new starter, and carry these over into prompts you adapted:

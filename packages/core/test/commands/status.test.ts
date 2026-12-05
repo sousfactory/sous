@@ -276,6 +276,32 @@ describe("statusCommand", () => {
     expect(text).toContain("  run r1  09:00:00  running\n    work 15\n      … 09:00:01  build running  open");
   });
 
+  it("prints the timeline of a run record from before the skill audit was removed, its skills events skipped", async () => {
+    const runs = join(root, "runs");
+    await saveSession(sessionFile(runs, "12"), sample());
+    const legacy = {
+      type: "skills",
+      at: "2026-10-02T09:00:02.000Z",
+      spanId: "r1-1",
+      n: 1,
+      expected: ["tdd"],
+      reported: [{ name: "tdd", status: "followed" }],
+      read: [{ name: "tdd", full: true }],
+      problems: [],
+    };
+    const lines = [
+      { type: "run.start", at: "2026-10-02T09:00:00.000Z", runId: "r1", pid: 1, host: "h", sha: "x", flow: "feature" },
+      { type: "span.open", at: "2026-10-02T09:00:01.000Z", runId: "r1", spanId: "r1-1", step: "build", scope: "15" },
+      legacy,
+    ];
+    await writeFile(eventsFile(runs, "12"), lines.map((l) => `${JSON.stringify(l)}\n`).join(""), "utf8");
+
+    const { deps, out, err } = io();
+    expect(await statusCommand(["12"], deps)).toBe(0);
+    expect(err).toEqual([]);
+    expect(out.join("\n")).toContain("  run r1  09:00:00  running\n    work 15\n      … 09:00:01  build running  open");
+  });
+
   it("renders a session without an events file", async () => {
     await saveSession(sessionFile(join(repoRoot, ".sous", "runs"), "12"), sample());
     const { deps, out } = io();

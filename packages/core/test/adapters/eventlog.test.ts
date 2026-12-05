@@ -54,6 +54,12 @@ describe("file event log", () => {
     await expect(createFileEventLog(path).readAll()).rejects.toThrow(/line 1 is not an event/);
   });
 
+  it("skips a skills event an engine with the skill audit wrote, and only that retired type", () => {
+    const skills = { type: "skills", at, spanId: "r1-1", n: 1, expected: [], reported: [], read: [], problems: [] };
+    expect(parseEvents([start, open, skills, end].map((e) => JSON.stringify(e)).join("\n"))).toEqual([start, open, end]);
+    expect(() => parseEvents(JSON.stringify({ type: "nope", at }))).toThrow(/line 1 is not an event/);
+  });
+
   it("parseEvents is pure and skips blank lines", () => {
     expect(parseEvents(`${JSON.stringify(start)}\n\n${JSON.stringify(end)}\n`)).toEqual([start, end]);
     expect(parseEvents("")).toEqual([]);

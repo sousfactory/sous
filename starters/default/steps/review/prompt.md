@@ -23,7 +23,7 @@ the issue tracker.
 
 ## How to review
 
-Follow `{{ctx.skillsDir}}/code-review/SKILL.md` with these overrides:
+Call the Skill tool with "code-review" and follow it, with these overrides:
 
 - The fixed point is `{{diffRange}}` (already pinned; do not ask). The
   diff is the command under "What to review"; it replaces the skill's

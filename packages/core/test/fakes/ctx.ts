@@ -64,7 +64,6 @@ export const ctxOf = (options: FakeCtxOptions = {}): FakeCtx => {
     branch,
     baseBranch: options.baseBranch ?? "main",
     repoRoot: options.repoRoot ?? REPO,
-    skillsDir: "/repo/.sous/skills",
     templatesDir: "/repo/.sous/templates",
     sandbox,
     git,

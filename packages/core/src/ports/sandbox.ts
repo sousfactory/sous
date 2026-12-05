@@ -38,7 +38,7 @@ export type AgentResult = {
   costUsd?: number;
   /** Of the call that produced the envelope: the retry's file after a retry. */
   logPath?: string;
-  /** In order, the invalid-output retry's included; feeds the skill audit. */
+  /** In order, the invalid-output retry's included. */
   toolCalls?: ToolCall[];
 };
 

@@ -12,7 +12,7 @@ import {
 } from "../../src/expr/compile.js";
 
 const scope: Scope = {
-  ctx: { issue: { id: "7", ref: "#7", title: "T", body: "B" }, previous: "review", skillsDir: "/s" },
+  ctx: { issue: { id: "7", ref: "#7", title: "T", body: "B" }, previous: "review" },
   steps: { build: { visits: 1, ok: true, commits: ["abc", "def"], session: "s1" }, review: { visits: 3, ok: false, log: "bad" } },
   res: { ok: false, log: "nope" },
   result: { summary: "", commits: [], output: { conflict: true, work: null } },

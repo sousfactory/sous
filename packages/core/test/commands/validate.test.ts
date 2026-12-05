@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -180,6 +180,60 @@ describe("validateCommand", () => {
     const { deps: lines, err } = io();
     expect(await validateCommand([], { ...deps(home), ...lines })).toBe(2);
     expect(err[0]).toBe('sous.yaml: settings: repos.web must be a path, not {"path":"../web","tracker":"github"}');
+  });
+
+  describe("the skills skills/INSTALL lists", () => {
+    const SKILL = "---\nname: x\n---\n";
+    /** A repository listing `tdd` and `grilling`, both installed in `.claude/skills/`, and an empty home. */
+    const listed = (files: Record<string, string | undefined> = {}) => {
+      const repoRoot = repository("engine: ^0.9.0\n", { "skills/INSTALL": "tdd\ngrilling\n", "skills/tdd/SKILL.md": SKILL, "skills/grilling/SKILL.md": SKILL, ...files });
+      for (const name of ["tdd", "grilling"]) {
+        mkdirSync(join(repoRoot, ".claude", "skills", name), { recursive: true });
+        writeFileSync(join(repoRoot, ".claude", "skills", name, "SKILL.md"), SKILL);
+      }
+      return { repoRoot, home: mkdtempSync(join(tmpdir(), "sous-home-")) };
+    };
+
+    it("warns about a listed skill the home's .claude/skills/ also holds, and still exits 0 with the ok: line", async () => {
+      const { repoRoot, home } = listed();
+      mkdirSync(join(home, ".claude", "skills", "tdd"), { recursive: true });
+      const { deps: lines, out, err } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home })).toBe(0);
+      expect(out).toContain("warning: ~/.claude/skills/tdd shadows .claude/skills/tdd; Claude Code prefers the personal copy");
+      expect(out.filter((l) => l.startsWith("warning:"))).toHaveLength(1);
+      expect(out.at(-1)).toMatch(/^ok: /);
+      expect(err).toEqual([]);
+    });
+
+    it("warns about a listed skill missing from a provider's folder, naming the folder, and still exits 0", async () => {
+      const { repoRoot, home } = listed({ "flows/f.yaml": "steps:\n  - { id: a, agent: { kind: codex } }\n" });
+      rmSync(join(repoRoot, ".claude", "skills", "grilling"), { recursive: true });
+      const { deps: lines, out } = io();
+      await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home });
+      const warnings = out.filter((l) => l.startsWith("warning:"));
+      expect(warnings).toEqual([
+        "warning: .agents/skills/tdd missing; run sous init",
+        "warning: .agents/skills/grilling missing; run sous init",
+      ]);
+    });
+
+    it("warns about a listed skill missing from .claude/skills/ and exits 0 with the ok: line", async () => {
+      const { repoRoot, home } = listed();
+      rmSync(join(repoRoot, ".claude", "skills", "grilling"), { recursive: true });
+      const { deps: lines, out } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home })).toBe(0);
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual(["warning: .claude/skills/grilling missing; run sous init"]);
+      expect(out.at(-1)).toMatch(/^ok: /);
+    });
+
+    it("says nothing about skills without a skills/INSTALL", async () => {
+      const { repoRoot, home } = listed({ "skills/INSTALL": undefined });
+      mkdirSync(join(home, ".claude", "skills", "tdd"), { recursive: true });
+      rmSync(join(repoRoot, ".claude", "skills"), { recursive: true });
+      const { deps: lines, out } = io();
+      expect(await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home })).toBe(0);
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual([]);
+    });
   });
 
   it("exits 2 with usage on arguments", async () => {

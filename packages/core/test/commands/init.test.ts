@@ -1,10 +1,10 @@
 import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, join, relative } from "node:path";
+import { basename, dirname, join, relative } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
-import { defaultStarterDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, SKILLS_TARGET, trackerBlock } from "../../src/commands/init.js";
+import { defaultStarterDir, engineLine, GITIGNORE, initCommand, parseInitArgs, setupChecklist, trackerBlock } from "../../src/commands/init.js";
 import { loadSettings } from "../../src/config/settings.js";
 import { homeRunCommand, type RunChild } from "../../src/commands/homerun.js";
 import { runEngineRefusal } from "../../src/commands/run.js";
@@ -26,14 +26,33 @@ const checked = async (root: string): Promise<{ validate: number; err: string[];
   return { validate, err, refusal: runEngineRefusal(root, join(root, ".."), "0.9.0") };
 };
 
-/** A starter with the fixture project's flows and steps plus a skill, and leftovers a copy must skip. */
+/** A user-invoked skill's `SKILL.md`, as upstream writes it. */
+const FLAGGED = "---\nname: implement\ndescription: Implement it.\ndisable-model-invocation: true\n---\n\nUse /tdd.\n";
+const OPENAI_YAML = "interface:\n  display_name: Implement\npolicy:\n  allow_implicit_invocation: false\n";
+const PLAN = "---\nname: sous-plan\ndisable-model-invocation: true\n---\n# plan\n";
+
+/**
+ * A starter with the fixture project's flows and steps (one claude and one
+ * codex agent), skills listed in `skills/INSTALL` and one left out, and
+ * leftovers a copy must skip.
+ */
 const starterOf = async (): Promise<string> => {
   const dir = await mkdtemp(join(tmpdir(), "sous-starter-"));
   await cp(fixture("project"), dir, { recursive: true });
-  for (const [skill, text] of [["sous-plan", "# plan\n"], ["sous-run", "# run\n"], ["tdd", "# vendored\n"]] as const) {
-    await mkdir(join(dir, "skills", skill), { recursive: true });
-    await writeFile(join(dir, "skills", skill, "SKILL.md"), text, "utf8");
+  const files: [string, string][] = [
+    ["sous-plan/SKILL.md", PLAN],
+    ["sous-run/SKILL.md", "# run\n"],
+    ["implement/SKILL.md", FLAGGED],
+    ["implement/agents/openai.yaml", OPENAI_YAML],
+    ["tdd/SKILL.md", "# tdd\n"],
+    ["tdd/tests.md", "# tests\n"],
+    ["retro/SKILL.md", "# not listed\n"],
+  ];
+  for (const [file, text] of files) {
+    await mkdir(dirname(join(dir, "skills", file)), { recursive: true });
+    await writeFile(join(dir, "skills", file), text, "utf8");
   }
+  await writeFile(join(dir, "skills", "INSTALL"), "# what init installs\nimplement model-invocable\n\ntdd\nsous-plan\nsous-run\n", "utf8");
   // As the real starter's: its steps are ES modules.
   await writeFile(join(dir, "package.json"), '{ "name": "starter", "type": "module" }\n', "utf8");
   await writeFile(join(dir, "sous"), "#!/usr/bin/env bash\nexec npx sous \"$@\"\n", "utf8");
@@ -92,6 +111,106 @@ describe("setupChecklist", () => {
 });
 
 
+/** `files` relative to `dir`, sorted, `/`-separated. */
+const tree = async (dir: string): Promise<string[]> => {
+  const { readdir } = await import("node:fs/promises");
+  return (await readdir(dir, { recursive: true, withFileTypes: true })).filter((e) => e.isFile()).map((e) => relative(dir, join(e.parentPath, e.name))).sort();
+};
+
+/** `starter` with its codex agent replaced by a claude one, so every agent of its flows is claude. */
+const claudeOnly = async (starter: string): Promise<string> => {
+  const flow = join(starter, "flows", "good.yaml");
+  await writeFile(flow, (await readFile(flow, "utf8")).replace("{ kind: codex, model: gpt-5.5 }", "{ kind: claude, model: claude-opus-5-5 }"), "utf8");
+  return starter;
+};
+
+describe("initCommand: the skills of skills/INSTALL", () => {
+  it("installs exactly the listed folders, side files included, into .claude/skills/ when every agent is claude", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    const skills = join(s.repoRoot, ".claude", "skills");
+    expect(await tree(skills)).toEqual(["implement/SKILL.md", "implement/agents/openai.yaml", "sous-plan/SKILL.md", "sous-run/SKILL.md", "tdd/SKILL.md", "tdd/tests.md"]);
+    expect(existsSync(join(s.repoRoot, ".agents")), "no .agents/ without a codex agent").toBe(false);
+    expect(s.out).toContain(`init: installed implement, tdd, sous-plan, sous-run in ${skills}`);
+  });
+
+  it("drops the two flag lines of a model-invocable entry and copies everything else byte for byte; a bare entry keeps its flag", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    const skills = join(s.repoRoot, ".claude", "skills");
+    expect(await readFile(join(skills, "implement", "SKILL.md"), "utf8")).toBe("---\nname: implement\ndescription: Implement it.\n---\n\nUse /tdd.\n");
+    expect(await readFile(join(skills, "implement", "agents", "openai.yaml"), "utf8")).toBe("interface:\n  display_name: Implement\npolicy:\n");
+    expect(await readFile(join(skills, "sous-plan", "SKILL.md"), "utf8")).toBe(PLAN);
+    expect(await readFile(join(skills, "tdd", "tests.md"), "utf8")).toBe("# tests\n");
+    // The project's own copy stays verbatim.
+    expect(await readFile(join(s.repoRoot, ".sous", "skills", "implement", "SKILL.md"), "utf8")).toBe(FLAGGED);
+  });
+
+  it("installs into .agents/skills/ as well when a flow names a codex agent", async () => {
+    const starter = await starterOf();
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(join(s.repoRoot, ".agents", "skills"))).toEqual(await tree(join(s.repoRoot, ".claude", "skills")));
+    expect(await readFile(join(s.repoRoot, ".agents", "skills", "implement", "agents", "openai.yaml"), "utf8")).not.toContain("allow_implicit_invocation");
+  });
+
+  it("installs for claude when the starter has no flows", async () => {
+    const starter = await starterOf();
+    const { rm } = await import("node:fs/promises");
+    await rm(join(starter, "flows"), { recursive: true });
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(existsSync(join(s.repoRoot, ".claude", "skills", "tdd", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(s.repoRoot, ".agents"))).toBe(false);
+  });
+
+  it("--no-install <path> installs into <path>'s folders and nothing into the repository it ran in", async () => {
+    const starter = await starterOf();
+    const s = await setup();
+    const api = await mkdtemp(join(tmpdir(), "sous-api-"));
+    expect(await initCommand(["--no-install", "--starter", starter, api], s.deps)).toBe(0);
+    expect(existsSync(join(api, ".claude", "skills", "implement", "SKILL.md"))).toBe(true);
+    expect(existsSync(join(api, ".agents", "skills", "implement", "SKILL.md"))).toBe(true);
+    expect(await tree(s.repoRoot)).toEqual([]);
+  });
+
+  it("refuses an entry naming a folder absent from skills/, quoting the line, before anything is written", async () => {
+    const starter = await starterOf();
+    await writeFile(join(starter, "skills", "INSTALL"), "tdd\nretrospective model-invocable\n", "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(2);
+    expect(s.err).toEqual([`sous init: ${join(starter, "skills", "INSTALL")}:2: "retrospective model-invocable" names no folder of ${join(starter, "skills")}`]);
+    expect(await tree(s.repoRoot)).toEqual([]);
+  });
+
+  it("refuses a skill folder the repository already has, naming it, before anything is written; --force replaces it whole", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const s = await setup();
+    const own = join(s.repoRoot, ".claude", "skills", "tdd");
+    await mkdir(own, { recursive: true });
+    await writeFile(join(own, "SKILL.md"), "# our own tdd\n", "utf8");
+    await writeFile(join(own, "extra.md"), "# ours\n", "utf8");
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(1);
+    expect(s.err).toEqual([`sous init: ${own} exists; pass --force to replace it with the listed skill`]);
+    expect(await tree(s.repoRoot)).toEqual([".claude/skills/tdd/SKILL.md", ".claude/skills/tdd/extra.md"]);
+
+    expect(await initCommand(["--no-install", "--force", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(own)).toEqual(["SKILL.md", "tests.md"]);
+    expect(await readFile(join(own, "SKILL.md"), "utf8")).toBe("# tdd\n");
+  });
+
+  it("refuses a line that is not <name> or <name> model-invocable", async () => {
+    const starter = await starterOf();
+    await writeFile(join(starter, "skills", "INSTALL"), "tdd invocable\n", "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(2);
+    expect(s.err[0]).toContain(`:1: "tdd invocable" is not <name> or <name> model-invocable`);
+    expect(await tree(s.repoRoot)).toEqual([]);
+  });
+});
+
 describe("initCommand", () => {
   it("copies the starter into .sous/ without its leftovers, writes the gitignore, installs, places the skill and prints the checklist; the result validates", async () => {
     const starter = await starterOf();
@@ -106,10 +225,9 @@ describe("initCommand", () => {
     expect(await readFile(join(root, ".gitignore"), "utf8")).toBe(GITIGNORE);
     expect(existsSync(join(root, "sous")), "the wrapper").toBe(true);
     expect(s.calls).toEqual([{ command: "npm", args: ["install"], cwd: root }]);
-    expect(await readFile(join(s.repoRoot, SKILLS_TARGET, "sous-plan", "SKILL.md"), "utf8")).toBe("# plan\n");
-    expect(await readFile(join(s.repoRoot, SKILLS_TARGET, "sous-run", "SKILL.md"), "utf8")).toBe("# run\n");
-    expect(existsSync(join(s.repoRoot, ".claude", "skills", "tdd"))).toBe(false);
-    expect(s.out).toContain(`init: installed the /sous-plan and /sous-run skills in ${join(s.repoRoot, SKILLS_TARGET)}`);
+    expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-plan", "SKILL.md"), "utf8")).toBe(PLAN);
+    expect(await readFile(join(s.repoRoot, ".claude", "skills", "sous-run", "SKILL.md"), "utf8")).toBe("# run\n");
+    expect(s.out).toContain(`init: installed implement, tdd, sous-plan, sous-run in ${join(s.repoRoot, ".claude", "skills")} and ${join(s.repoRoot, ".agents", "skills")}`);
     expect(s.out.slice(-6)).toEqual(setupChecklist(".sous"));
     expect(validateProject(root).errors).toEqual([]);
     expect(await checked(root)).toEqual({ validate: 0, err: [], refusal: undefined });
@@ -280,12 +398,15 @@ describe("initCommand", () => {
     expect(existsSync(join(s.repoRoot, ".sous"))).toBe(false);
   });
 
-  it("skips the skill when the starter has none and reports a failed install", async () => {
+  it("installs no skill when the starter has no skills/INSTALL, says so in one line, and reports a failed install", async () => {
     const bare = await mkdtemp(join(tmpdir(), "sous-bare-"));
     await writeFile(join(bare, "sous.yaml"), "", "utf8");
+    await mkdir(join(bare, "skills", "tdd"), { recursive: true });
+    await writeFile(join(bare, "skills", "tdd", "SKILL.md"), "# tdd\n", "utf8");
     const s = await setup();
     expect(await initCommand(["--starter", bare], s.deps)).toBe(0);
     expect(existsSync(join(s.repoRoot, ".claude"))).toBe(false);
+    expect(s.out.filter((l) => l.includes("skills/INSTALL"))).toEqual([`init: no skills/INSTALL in the starter; installed no skill`]);
 
     const failing = await setup();
     const exec: Exec = async () => ({ code: 1, stdout: "", stderr: "npm ERR! boom" });

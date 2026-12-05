@@ -1,0 +1,15 @@
+# The skills `sous init` installs into the skills folder of every agent the
+# flows name (.claude/skills/ for claude, .agents/skills/ for codex).
+# One entry per line: <name>, or <name> model-invocable to drop the
+# user-invoked flags from the installed copy so a run can call it.
+grill-with-docs model-invocable
+to-spec model-invocable
+to-tickets model-invocable
+implement model-invocable
+grilling
+domain-modeling
+tdd
+codebase-design
+code-review
+sous-plan
+sous-run

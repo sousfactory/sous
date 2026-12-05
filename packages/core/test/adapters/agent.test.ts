@@ -4,7 +4,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { envelopeSchema, lastTagContent, parseEnvelope, unwrapFences } from "../../src/adapters/agent.js";
 import { ensureLogDir, logDir, logName, logPath, withAttempt } from "../../src/adapters/logs.js";
-import { skillsSchema } from "../../src/skills.js";
 
 const workSchema = {
   type: "object",
@@ -17,7 +16,7 @@ const reviewSchema = {
   properties: { verdict: { enum: ["clean", "findings"] }, findings: { type: "array" } },
 };
 
-const work = { summary: "done", commits: ["abc"], output: { filesTouched: ["a.kt"], testsRun: ["./gradlew test"] }, skills: [{ name: "tdd", status: "followed" }] };
+const work = { summary: "done", commits: ["abc"], output: { filesTouched: ["a.kt"], testsRun: ["./gradlew test"] } };
 const tagged = (body: string): string => `thinking…\n<result>${body}</result>\n`;
 
 describe("logs", () => {
@@ -76,8 +75,8 @@ describe("envelope extraction", () => {
   it("wraps the step's output schema in the envelope schema", () => {
     expect(envelopeSchema(workSchema)).toEqual({
       type: "object",
-      required: ["summary", "commits", "output", "skills"],
-      properties: { summary: { type: "string" }, commits: { type: "array", items: { type: "string" } }, output: workSchema, skills: skillsSchema },
+      required: ["summary", "commits", "output"],
+      properties: { summary: { type: "string" }, commits: { type: "array", items: { type: "string" } }, output: workSchema },
     });
   });
 
@@ -86,17 +85,18 @@ describe("envelope extraction", () => {
     expect(parseEnvelope(tagged(`\`\`\`json\n${JSON.stringify(work)}\n\`\`\``), workSchema)).toEqual({ ok: true, envelope: work });
   });
 
+  it("accepts an envelope that still carries a skills list and drops the list", () => {
+    const legacy = { ...work, skills: [{ name: "tdd", status: "followed" }] };
+    const parsed = parseEnvelope(tagged(JSON.stringify(legacy)), workSchema);
+    expect(parsed).toEqual({ ok: true, envelope: work });
+    expect(parsed.ok && parsed.envelope).not.toHaveProperty("skills");
+  });
+
   it("reports a missing tag, invalid JSON, envelope and output schema failures with the raw match", () => {
     expect(parseEnvelope("nothing", workSchema)).toEqual({ ok: false, reason: "no <result> tag in the agent output", rawMatched: undefined });
     const bad = parseEnvelope(tagged("{not json"), workSchema);
     expect(bad).toMatchObject({ ok: false, rawMatched: "{not json" });
     expect(bad.ok === false && bad.reason).toContain("not valid JSON");
-
-    const noSkills = parseEnvelope(tagged('{"summary":"s","commits":[],"output":{"filesTouched":[],"testsRun":[]}}'), workSchema);
-    expect(noSkills.ok === false && noSkills.reason).toContain("must have required property 'skills'");
-
-    const badStatus = parseEnvelope(tagged('{"summary":"s","commits":[],"output":{"filesTouched":[],"testsRun":[]},"skills":[{"name":"tdd","status":"read"}]}'), workSchema);
-    expect(badStatus.ok === false && badStatus.reason).toContain("/skills/0/status must be equal to one of the allowed values");
 
     const noCommits = parseEnvelope(tagged('{"summary":"s","output":{"filesTouched":[],"testsRun":[]}}'), workSchema);
     expect(noCommits.ok === false && noCommits.reason).toContain("must have required property 'commits'");

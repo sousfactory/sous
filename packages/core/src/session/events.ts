@@ -6,7 +6,6 @@
  */
 import type { AgentKind } from "../config/flow.js";
 import type { Envelope, PrepareVerdict } from "../index.js";
-import type { SkillAudit } from "../skills.js";
 import type { SpecSource } from "./spec.js";
 
 export const RUN_OUTCOMES = ["done", "blocked", "crashed", "interrupted"] as const;
@@ -105,9 +104,6 @@ export type OutputEvent = Base & {
   eval: { ok: boolean; logTail: string };
 };
 
-/** Only when a skill was expected, reported or read; problems are warnings, not failures. */
-export type SkillsEvent = Base & { type: "skills"; spanId: string; n: number } & SkillAudit;
-
 export type Event =
   | RunStartEvent
   | RunEndEvent
@@ -119,8 +115,7 @@ export type Event =
   | AgentEndEvent
   | EvalStartEvent
   | EvalEndEvent
-  | OutputEvent
-  | SkillsEvent;
+  | OutputEvent;
 
 export type EventType = Event["type"];
 
@@ -140,8 +135,10 @@ const REQUIRED: Record<EventType, readonly string[]> = {
   "iteration.eval.start": ["spanId", "n"],
   "iteration.eval.end": ["spanId", "n", "ok"],
   output: ["spanId", "step", "iteration", "scope", "envelope", "eval"],
-  skills: ["spanId", "n", "expected", "reported", "read", "problems"],
 };
+
+/** Types an older engine wrote and this one no longer reads: a record holding them still folds, without them. */
+export const RETIRED_EVENT_TYPES: readonly string[] = ["skills"];
 
 const OUTCOMES: Partial<Record<EventType, readonly string[]>> = {
   "run.end": RUN_OUTCOMES,

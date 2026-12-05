@@ -1,8 +1,8 @@
 /**
  * Claude Code in print mode with the stream-json output: one JSON object per
  * line. `system/init` carries the session id, each `assistant` message its
- * text and `tool_use` blocks with their full input (the skill audit reads
- * `Read.file_path` and `Skill.skill`), and the final `result` the answer
+ * text and `tool_use` blocks with their full input (the agent log prints
+ * one line per call, `Skill(<name>)` included), and the final `result` the answer
  * with the token usage and the dollar cost of the call (`total_cost_usd`,
  * the CLI's own figure).
  */
@@ -27,6 +27,7 @@ export const claudeToolCalls = (line: string): ToolCall[] => claude.parseLine(li
 
 export const claude: Provider = {
   name: "claude",
+  skillsDir: ".claude/skills",
   buildCommand: ({ model, prompt, resumeSession }) => ({
     argv: [
       "claude",

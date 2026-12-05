@@ -132,11 +132,11 @@ describe("sync-resolve through the executor", () => {
   /** The agent concludes the merge in the fake repository and answers. */
   const resolves = (git: FakeGit) => () => {
     git.state.merging = false;
-    return agentResult("s1", { summary: "resolved", commits: ["m1"], output: { filesTouched: ["src/A.kt"] }, skills: [] });
+    return agentResult("s1", { summary: "resolved", commits: ["m1"], output: { filesTouched: ["src/A.kt"] } });
   };
 
   it("a clean merge with passing checks runs the checks once and never calls the agent", async () => {
-    const ports = portsOf(fakeSandbox({ exec: { [BUILD]: ok("BUILD SUCCESSFUL") } }), { skillsDir: join(root, "skills") });
+    const ports = portsOf(fakeSandbox({ exec: { [BUILD]: ok("BUILD SUCCESSFUL") } }));
     const session = await walk(await flow(), ports);
     expect(session.current).toBe("done");
     expect(ports.sandbox.requests).toEqual([]);
@@ -147,7 +147,7 @@ describe("sync-resolve through the executor", () => {
 
   it("a conflict calls the agent, whose work the eval judges with the verify checks", async () => {
     const git = fakeGit({ conflict: true });
-    const ports = portsOf(fakeSandbox({ agent: [resolves(git)], exec: { [BUILD]: ok("BUILD SUCCESSFUL") } }), { git, skillsDir: join(root, "skills") });
+    const ports = portsOf(fakeSandbox({ agent: [resolves(git)], exec: { [BUILD]: ok("BUILD SUCCESSFUL") } }), { git });
     const session = await walk(await flow(), ports);
     expect(session.current).toBe("done");
     expect(ports.sandbox.requests).toHaveLength(1);
@@ -158,7 +158,7 @@ describe("sync-resolve through the executor", () => {
 
   it("failing checks after a clean merge start the agent with their transcript appended, and the checks run again after it", async () => {
     const git = fakeGit();
-    const ports = portsOf(fakeSandbox({ agent: [resolves(git)], exec: { [BUILD]: [fail("e: A.kt: unresolved reference", 1), ok("BUILD SUCCESSFUL")] } }), { git, skillsDir: join(root, "skills") });
+    const ports = portsOf(fakeSandbox({ agent: [resolves(git)], exec: { [BUILD]: [fail("e: A.kt: unresolved reference", 1), ok("BUILD SUCCESSFUL")] } }), { git });
     const session = await walk(await flow(), ports);
     expect(session.current).toBe("done");
     expect(ports.sandbox.requests).toHaveLength(1);

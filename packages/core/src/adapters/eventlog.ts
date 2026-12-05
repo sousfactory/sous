@@ -6,7 +6,7 @@
 import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { EventLog } from "../ports/eventlog.js";
-import { isEvent, type Event } from "../session/events.js";
+import { isEvent, RETIRED_EVENT_TYPES, type Event } from "../session/events.js";
 
 const parseLine = (line: string, last: boolean): unknown => {
   try {
@@ -17,16 +17,21 @@ const parseLine = (line: string, last: boolean): unknown => {
   }
 };
 
-const toEvent = (raw: unknown, index: number): Event => {
+const isRetired = (raw: unknown): boolean =>
+  typeof raw === "object" && raw !== null && RETIRED_EVENT_TYPES.includes((raw as { type?: unknown }).type as string);
+
+/** A retired event type is dropped; any other line that is not an event is an error. */
+const toEvents = (raw: unknown, index: number): Event[] => {
+  if (isRetired(raw)) return [];
   if (!isEvent(raw)) throw new Error(`events.jsonl line ${index + 1} is not an event: ${JSON.stringify(raw)}`);
-  return raw;
+  return [raw];
 };
 
 export const parseEvents = (text: string): Event[] => {
   const lines = text.split("\n").filter((l) => l.trim() !== "");
   return lines.flatMap((line, i) => {
     const raw = parseLine(line, i === lines.length - 1);
-    return raw === undefined ? [] : [toEvent(raw, i)];
+    return raw === undefined ? [] : toEvents(raw, i);
   });
 };
 

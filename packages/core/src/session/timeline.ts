@@ -228,7 +228,6 @@ const apply = ({ runs, spans }: Timeline, event: Event): Timeline => {
         ),
       };
     case "output":
-    case "skills":
       return { runs, spans };
   }
 };

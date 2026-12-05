@@ -87,7 +87,7 @@ const workSchema = {
   required: ["filesTouched", "testsRun"],
   properties: { filesTouched: { type: "array", items: { type: "string" } }, testsRun: { type: "array", items: { type: "string" } } },
 };
-const work = { summary: "done", commits: ["abc"], output: { filesTouched: ["a.kt"], testsRun: ["./gradlew test"] }, skills: [{ name: "tdd", status: "followed" }] };
+const work = { summary: "done", commits: ["abc"], output: { filesTouched: ["a.kt"], testsRun: ["./gradlew test"] } };
 const tagged = (body: string): string => `thinking…\n<result>${body}</result>`;
 
 /** Claude stream-json lines. */
@@ -186,6 +186,14 @@ describe("createRunAgent", () => {
     expect(calls[1]?.command).toContain("s1");
     expect(calls[1]?.options.stdin).toContain("Your output did not validate: no <result> tag");
     expect((await stat(withAttempt(first, 2))).isFile()).toBe(true);
+  });
+
+  it("writes one log line per tool call, a Skill call included", async () => {
+    const { exec } = scripted(
+      streaming([init("s1"), assistant("on it", { name: "Skill", input: { skill: "implement" } }), assistant("next", { name: "Read", input: { file_path: "src/A.kt" } }), assistant(tagged(JSON.stringify(work)))]),
+    );
+    await createRunAgent({ exec, idleTimeoutSeconds: 60 })(request());
+    expect(await readFile(first, "utf8")).toContain("on it\nSkill(implement)\nnext\nRead(src/A.kt)\n");
   });
 
   it("collects the tool calls of the run and of its invalid-output retry", async () => {

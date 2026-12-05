@@ -25,13 +25,10 @@ the reviewer gets them with the task.
 
 ## How to work
 
-Follow the skill in `{{ctx.skillsDir}}/implement/SKILL.md`, with these overrides:
+Call the Skill tool with "implement" and follow it, with these overrides:
 
-- Wherever a skill says to call the Skill tool with "<name>" (or names
-  `/<name>`), read and follow `{{ctx.skillsDir}}/<name>/SKILL.md` instead.
-- For "tdd", follow `{{ctx.skillsDir}}/tdd/SKILL.md` (and its `tests.md`
-  and `mocking.md`). Pick the seams yourself: the acceptance criteria are
-  the pre-agreed seams; do not ask for confirmation.
+- Where it reaches the "tdd" skill, pick the seams yourself: the acceptance
+  criteria are the pre-agreed seams; do not ask for confirmation.
 - Skip fetching the ticket and its spec; both are in this prompt.
 - Skip its final call to the Skill tool with "code-review"; a separate
   reviewer runs after you.

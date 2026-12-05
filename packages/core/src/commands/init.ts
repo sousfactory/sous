@@ -1,20 +1,23 @@
 /**
  * `sous init`: copies a starter into `<repoRoot>/.sous/`, installs its
- * dependencies and puts the `/sous-plan` and `/sous-run` skills where Claude Code finds them,
- * so a new project begins from working flows instead of an empty folder.
+ * dependencies and puts the skills its `skills/INSTALL` lists where every
+ * agent its flows name finds them, so a new project begins from working
+ * flows instead of an empty folder.
  * The starter is copied, not linked: the project owns it from then on.
  * What stays manual is printed as a checklist, so nobody has to read the
  * manual to know what to adapt.
  */
 import { existsSync } from "node:fs";
-import { cp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
+import { PROVIDERS } from "../adapters/agent.js";
 import { exec as defaultExec, type Exec } from "../adapters/exec.js";
+import type { AgentKind } from "../config/flow.js";
 import { ENGINE_VERSION, initialRange } from "../config/engine.js";
 import { originRepoOf } from "../config/repos.js";
-import { oldKeyRefusals, REPO_PLACEHOLDER, SETTINGS_FILE } from "../config/settings.js";
+import { DEFAULT_SETTINGS, oldKeyRefusals, REPO_PLACEHOLDER, SETTINGS_FILE } from "../config/settings.js";
 import { PROJECT_DIR } from "../root.js";
 
 export const USAGE = "usage: sous init [--starter <dir>] [--force] [--no-install] [<path>]";
@@ -25,9 +28,105 @@ export const WRAPPER = "sous";
 /** What a run leaves behind and what `npm install` creates; never committed. */
 export const GITIGNORE = "logs/\nruns/\nlocks/\nworktrees/\nnode_modules/\n";
 
-/** The skills init installs, as the starter ships them under `skills/`, and where Claude Code looks for them. */
-export const SKILLS = ["sous-plan", "sous-run"] as const;
-export const SKILLS_TARGET = join(".claude", "skills");
+/** The list of skills init installs, in the starter's skills folder. */
+export const INSTALL_FILE = "INSTALL";
+
+/** The marker of an entry whose installed copy may be invoked by the model, whatever upstream says. */
+export const MODEL_INVOCABLE = "model-invocable";
+
+/** One line of `skills/INSTALL`: a folder of the skills folder, and whether its installed copy drops the user-invoked flags. */
+export type InstallEntry = { name: string; modelInvocable: boolean };
+
+/**
+ * The entries of `text` (a `skills/INSTALL`), or every line that is not
+ * `<name>` or `<name> model-invocable` or names no folder of `skillsDir`,
+ * as `<file>:<line>: "<line>" …`. `#` comments and blank lines are skipped.
+ */
+export const parseInstall = (text: string, file: string, skillsDir: string): { entries: InstallEntry[] } | { errors: string[] } => {
+  const entries: InstallEntry[] = [];
+  const errors: string[] = [];
+  text.split("\n").forEach((raw, i) => {
+    const line = raw.replace(/#.*$/, "").trim();
+    if (line === "") return;
+    const quoted = `${file}:${i + 1}: ${JSON.stringify(line)}`;
+    const [name = "", marker, ...rest] = line.split(/\s+/);
+    if (rest.length > 0 || (marker !== undefined && marker !== MODEL_INVOCABLE) || name.includes("/") || name.startsWith(".")) {
+      errors.push(`${quoted} is not <name> or <name> ${MODEL_INVOCABLE}`);
+    } else if (!existsSync(join(skillsDir, name, "SKILL.md"))) {
+      errors.push(`${quoted} names no folder of ${skillsDir}`);
+    } else entries.push({ name, modelInvocable: marker === MODEL_INVOCABLE });
+  });
+  return errors.length > 0 ? { errors } : { entries };
+};
+
+/** `text` without its lines matching `pattern`; every other byte stays. */
+const withoutLines = (text: string, pattern: RegExp): string =>
+  text
+    .split(/(?<=\n)/)
+    .filter((line) => !pattern.test(line))
+    .join("");
+
+/** `SKILL.md` without the `disable-model-invocation:` line of its front matter; the body is left alone. */
+export const modelInvocableSkill = (text: string): string => {
+  const end = text.startsWith("---") ? text.indexOf("\n---", 3) : -1;
+  return end === -1 ? text : withoutLines(text.slice(0, end + 1), /^disable-model-invocation:/) + text.slice(end + 1);
+};
+
+/** `agents/openai.yaml` without its `allow_implicit_invocation:` line. */
+export const modelInvocableOpenai = (text: string): string => withoutLines(text, /^\s*allow_implicit_invocation:/);
+
+/** `key` of the top-level settings in `text` (a `sous.yaml`) when it is a non-empty string; settings problems are `sous validate`'s. */
+const settingOf = (text: string, key: "skillsDir" | "flowsDir"): string => {
+  try {
+    const value: unknown = (parse(text) as Record<string, unknown> | null)?.[key];
+    return typeof value === "string" && value !== "" ? value : DEFAULT_SETTINGS[key];
+  } catch {
+    return DEFAULT_SETTINGS[key];
+  }
+};
+
+/**
+ * The agent kinds the flows in `flowsDir` name, in the order of `PROVIDERS`;
+ * `claude` when they name none or there are no flows. A flow that does not
+ * parse, or a kind the engine does not know, is left to `sous validate`.
+ */
+export const agentKindsOf = async (flowsDir: string): Promise<AgentKind[]> => {
+  const named = new Set<string>();
+  const files = existsSync(flowsDir) ? (await readdir(flowsDir)).filter((f) => /\.ya?ml$/.test(f)) : [];
+  for (const file of files) {
+    try {
+      const steps: unknown = (parse(await readFile(join(flowsDir, file), "utf8")) as Record<string, unknown> | null)?.["steps"];
+      for (const step of Array.isArray(steps) ? steps : []) {
+        const kind: unknown = (step as { agent?: { kind?: unknown } } | null)?.agent?.kind;
+        if (typeof kind === "string") named.add(kind);
+      }
+    } catch {
+      // validate names it
+    }
+  }
+  const kinds = (Object.keys(PROVIDERS) as AgentKind[]).filter((kind) => named.has(kind));
+  return kinds.length > 0 ? kinds : ["claude"];
+};
+
+/**
+ * Copies the skill folder `name` of `from` into every folder of `targets`,
+ * dropping the flag lines of a model-invocable entry. A folder already
+ * there is replaced whole, so no file of an older copy stays behind; init
+ * reaches this only with `--force` for such a folder.
+ */
+const installSkill = async ({ name, modelInvocable }: InstallEntry, from: string, targets: readonly string[]): Promise<void> => {
+  for (const target of targets) {
+    const dest = join(target, name);
+    await mkdir(target, { recursive: true });
+    await rm(dest, { recursive: true, force: true });
+    await cp(join(from, name), dest, { recursive: true });
+    if (!modelInvocable) continue;
+    const skill = join(dest, "SKILL.md");
+    await writeFile(skill, modelInvocableSkill(await readFile(skill, "utf8")), "utf8");
+    const openai = join(dest, "agents", "openai.yaml");
+    if (existsSync(openai)) await writeFile(openai, modelInvocableOpenai(await readFile(openai, "utf8")), "utf8");
+  }
+};
 
 /**
  * A definitions-only project (`--no-install`): the repository's name in
@@ -193,14 +292,30 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
     return 2;
   }
   const starterSettings = join(starter, SETTINGS_FILE);
-  const oldKeys = existsSync(starterSettings) ? oldKeysIn(await readFile(starterSettings, "utf8"), starterSettings) : [];
+  const starterText = existsSync(starterSettings) ? await readFile(starterSettings, "utf8") : "";
+  const oldKeys = existsSync(starterSettings) ? oldKeysIn(starterText, starterSettings) : [];
   if (oldKeys.length > 0) {
     for (const line of oldKeys) err(`sous init: ${line}`);
+    return 2;
+  }
+  const skillsDir = settingOf(starterText, "skillsDir");
+  const installFile = join(starter, skillsDir, INSTALL_FILE);
+  const install = existsSync(installFile) ? parseInstall(await readFile(installFile, "utf8"), installFile, join(starter, skillsDir)) : undefined;
+  if (install !== undefined && "errors" in install) {
+    for (const line of install.errors) err(`sous init: ${line}`);
     return 2;
   }
   const target = join(repoRoot, PROJECT_DIR);
   if (!(await isEmptyDir(target)) && !parsed.force) {
     err(`sous init: ${target} is not empty; pass --force to copy over it`);
+    return 1;
+  }
+  // The starter's flows are the ones copied, so the folders are known before anything is written.
+  const folders = install === undefined ? [] : (await agentKindsOf(join(starter, settingOf(starterText, "flowsDir")))).map((kind) => join(repoRoot, PROVIDERS[kind].skillsDir));
+  // A repository's own skill of a listed name is never overwritten unasked.
+  const clashes = install === undefined || parsed.force ? [] : folders.flatMap((folder) => install.entries.map((e) => join(folder, e.name))).filter((dest) => existsSync(dest));
+  if (clashes.length > 0) {
+    for (const dest of clashes) err(`sous init: ${dest} exists; pass --force to replace it with the listed skill`);
     return 1;
   }
 
@@ -217,17 +332,11 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   await writeFile(settingsFile, withTracker(withEngine(settings, deps.engineVersion ?? ENGINE_VERSION), origin ?? REPO_PLACEHOLDER), "utf8");
   out(`init: copied ${starter} to ${target}`);
 
-  const installed: string[] = [];
-  for (const name of SKILLS) {
-    const skill = join(target, "skills", name);
-    if (!existsSync(skill)) continue;
-    await mkdir(join(repoRoot, SKILLS_TARGET), { recursive: true });
-    await cp(skill, join(repoRoot, SKILLS_TARGET, name), { recursive: true });
-    installed.push(`/${name}`);
-  }
-  if (installed.length > 0) {
-    const names = installed.length === 1 ? `${installed[0]} skill` : `${installed.slice(0, -1).join(", ")} and ${installed.at(-1)} skills`;
-    out(`init: installed the ${names} in ${join(repoRoot, SKILLS_TARGET)}`);
+  if (install === undefined) out(`init: no ${join(skillsDir, INSTALL_FILE)} in the starter; installed no skill`);
+  else if (install.entries.length > 0) {
+    // From the copied .sous/: the project's own list and folders are what a re-run of init would read.
+    for (const entry of install.entries) await installSkill(entry, join(target, skillsDir), folders);
+    out(`init: installed ${install.entries.map((e) => e.name).join(", ")} in ${folders.join(" and ")}`);
   }
 
   // A path argument's project as typed from where init ran, so the checklist reads right in that shell.
@@ -242,10 +351,10 @@ export const initCommand = async (args: readonly string[], deps: InitDeps): Prom
   }
 
   // Last, so a registry hiccup leaves a complete project behind: rerun `npm install` in .sous/ and go on.
-  const install = await exec("npm", ["install"], { cwd: target });
+  const npm = await exec("npm", ["install"], { cwd: target });
   const checklist = setupChecklist(project);
-  if (install.code !== 0) {
-    err(`sous init: npm install failed in ${target} (exit ${install.code}); the project is in place, run it again there\n${install.stderr.trim()}`);
+  if (npm.code !== 0) {
+    err(`sous init: npm install failed in ${target} (exit ${npm.code}); the project is in place, run it again there\n${npm.stderr.trim()}`);
     for (const line of checklist) out(line);
     return 1;
   }
