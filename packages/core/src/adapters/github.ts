@@ -144,19 +144,12 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
     return toIssue(JSON.parse(await gh(["issue", "view", number, "-R", repo, "--json", ISSUE_FIELDS], true)) as RawIssue).state;
   };
 
-  // A label must exist in the repository before an issue can carry it; once per process is enough.
-  const ensured = new Set<string>();
-  const ensureLabel = async (name: string): Promise<void> => {
-    if (ensured.has(name)) return;
-    const { color, description } = labelSpec(labelPrefix, name);
-    await gh(["label", "create", name, "--color", color, "--description", description, "--force"]);
-    ensured.add(name);
-  };
-
   /**
+   * A label must exist in the repository before an issue can carry it.
    * Creates `name` unless the repository has it; an existing label keeps the
    * colour and description a human gave it. Once per process is enough.
    */
+  const ensured = new Set<string>();
   const ensureLabelExists = async (name: string): Promise<void> => {
     if (ensured.has(name)) return;
     const { color, description } = labelSpec(labelPrefix, name);
@@ -191,7 +184,7 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
   const setStateLabel = async (id: string, label: string): Promise<void> => {
     const { add, remove } = swapStateLabel((await getIssue(id)).labels, label);
     if (add.length === 0 && remove.length === 0) return;
-    await ensureLabel(label);
+    await ensureLabelExists(label);
     await gh(["issue", "edit", numberOf(id), ...add.flatMap((l) => ["--add-label", l]), ...remove.flatMap((l) => ["--remove-label", l])]);
   };
 

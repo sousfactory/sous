@@ -156,6 +156,11 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Fixed
 
+- **GitHub state labels keep a human's colour.** `sous:running`,
+  `sous:blocked`, `sous:merged` and `sous:ready` were created with
+  `--force` on every run, overwriting the colour and description a human
+  gave the label; they are now created once and left alone when they exist,
+  as `type:*` and `repo:*` already were.
 - **`sous-run` skill: the status answer renders as markdown.** The layout block is marked as markdown source to write as plain text, not inside a code fence, so the table shows as a table; blank lines keep the mode, daemon and UI lines apart; a title prefixed with the entry's name (`<name>: …`) drops the prefix in the table.
 
 ## 0.9.0

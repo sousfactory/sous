@@ -217,16 +217,25 @@ describe("createGitHubTracker", () => {
       args[0] === "issue" && args[1] === "view" ? issueJson({ labels: [{ name: "type:task" }, { name: "sous:running" }, { name: "sous:blocked" }] }) : "",
     );
     await tracker.setStateLabel("14", "sous:merged");
-    expect(calls[1]).toEqual(["label", "create", "sous:merged", "--color", "0e8a16", "--description", "sous squashed the branch into main", "--force", "-R", "acme/web"]);
+    expect(calls[1]).toEqual(["label", "create", "sous:merged", "--color", "0e8a16", "--description", "sous squashed the branch into main", "-R", "acme/web"]);
     expect(calls[2]).toEqual(["issue", "edit", "14", "--add-label", "sous:merged", "--remove-label", "sous:running", "--remove-label", "sous:blocked", "-R", "acme/web"]);
     await tracker.setStateLabel("14", "sous:merged");
     expect(calls.filter((c) => c[0] === "label")).toHaveLength(1);
   });
 
+  it("setStateLabel keeps a state label a human already made: 'already exists' is not a failure", async () => {
+    const { tracker, calls } = ghOf((args) =>
+      args[0] === "label" ? fail('label with name "sous:running" already exists; use `--force` to update') : args[1] === "view" ? issueJson({ labels: [] }) : "",
+    );
+    await tracker.claim("14", { branch: "feature/14-x" });
+    expect(calls[1]).toEqual(["label", "create", "sous:running", "--color", "1d76db", "--description", "sous run in progress", "-R", "acme/web"]);
+    expect(calls[2]).toEqual(["issue", "edit", "14", "--add-label", "sous:running", "-R", "acme/web"]);
+  });
+
   it("claim sets <prefix>:running and block sets <prefix>:blocked with the comment", async () => {
     const { tracker, calls } = ghOf((args) => (args[0] === "issue" && args[1] === "view" ? issueJson({ labels: [{ name: "type:task" }] }) : ""));
     await tracker.claim("14", { branch: "feature/14-x" });
-    expect(calls[1]).toEqual(["label", "create", "sous:running", "--color", "1d76db", "--description", "sous run in progress", "--force", "-R", "acme/web"]);
+    expect(calls[1]).toEqual(["label", "create", "sous:running", "--color", "1d76db", "--description", "sous run in progress", "-R", "acme/web"]);
     expect(calls[2]).toEqual(["issue", "edit", "14", "--add-label", "sous:running", "-R", "acme/web"]);
     await tracker.block("14", "Blocked in `fix`.");
     expect(calls.at(-2)).toEqual(["issue", "edit", "14", "--add-label", "sous:blocked", "-R", "acme/web"]);
