@@ -41,3 +41,11 @@ hard-wired in `packages/core`.
 The engine never imports a project: it loads steps, flows and the tracker
 from `.sous/` at run time. The public surface is `sous-factory`,
 `sous-factory/read` and `sous-factory/testing`.
+
+Two facts the code does not show. A starter's tests ship with it and run
+inside a project's `.sous/`, where `trackers/` may hold a module adapter and
+`runs/`, `logs/` and `worktrees/` hold anything: they pin the starter's own
+file list and never assert what a folder does not contain. Beads has no
+running label: a bead is running when its status is `in_progress` and its
+owner names `sous:`, which `bd update --claim` sets; only the GitHub and
+local trackers carry `<labels>:running`.
