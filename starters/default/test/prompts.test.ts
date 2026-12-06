@@ -438,8 +438,27 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(ask).toBeGreaterThan(issue);
     expect(ask).toBeLessThan(flat.indexOf("## 2. Preconditions"));
     expect(flat).toContain("recommending one");
-    expect(flat).toContain("that checkout's `.sous/sous.yaml`");
     expect(flat).toContain("Nothing is written in the home repository");
+  });
+
+  it("in a home repository runs every tracker verb and the run-state read from the home, naming the entry, since an entry's checkout has no engine", () => {
+    const home = flat.slice(flat.indexOf("- **A home repository**"), flat.indexOf("- **No `ISSUE`:**"));
+    expect(home).toContain("The home runs the tracker verbs");
+    expect(home).toContain("from the home repository's checkout as the home's `.sous/sous issue <verb> …`");
+    expect(home).toContain("`--repo <name>` on **create the issue**");
+    expect(home).toContain("`<name>#<id>` on every other verb");
+    expect(home).toContain("`.sous/sous status --json` in step 3 runs from the home as well");
+    const step = flat.slice(flat.indexOf("## 3. Run state and target"), flat.indexOf("## 4. Mode"));
+    expect(step).toContain("in a home repository run from the home, the `runs` of the entry `<name>`");
+  });
+
+  it("in a home repository keeps the settings, templates, preconditions and spec in the entry's checkout and writes nothing in the home", () => {
+    const home = flat.slice(flat.indexOf("- **A home repository**"), flat.indexOf("- **No `ISSUE`:**"));
+    expect(home).toContain("The entry holds the files");
+    expect(home).toContain("every setting above and the templates come from that checkout's `.sous/sous.yaml` and `.sous/`");
+    expect(home).toContain("the preconditions are checked there, and the spec is written and committed there");
+    expect(home).toContain("Nothing is written in the home repository");
+    expect(home).not.toContain("the tracker `.sous/sous issue` speaks to");
   });
 
   it("gives a feature's children the parent's repo label and refuses to split a feature across repositories", () => {

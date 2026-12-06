@@ -1388,8 +1388,12 @@ makes the skill safe to call twice and lets it bring a hand-filed feature
 into shape.
 
 In a home repository the session first asks which `repos:` entry the
-work targets; that checkout then holds the spec, the commit, the
-settings and the tracker. On a shared tracker (`tracker.shared: true`),
+work targets; that checkout then holds the spec, the commit and the
+settings, and its `.sous/sous.yaml` names the tracker. In a home the
+session runs `sous issue` and `sous status --json` with the home's
+`.sous/sous`, from the home's checkout, naming the entry (`--repo <name>`
+on `create`, `<name>#<id>` elsewhere), since the entry's checkout has no
+engine. On a shared tracker (`tracker.shared: true`),
 the issue and every child carry exactly one `repo:<name>` label
 (`sous issue create` and `child` set it; at GO the session sets it on an
 existing issue that lacks it), which tells `sous watch`, and
@@ -1635,7 +1639,11 @@ repository is never used by the daemon and not needed; the repository's
 install, when it has one, serves the editor and the project's tests. Its
 `engine:` says which engines the definitions were written for. Locks, run
 records, logs and worktrees stay in the repository's own `.sous/`,
-whichever engine started the run, so its `./sous status` finds them.
+whichever engine started the run, so its `./sous status` finds them. The
+plan session in a home follows the same rule: it runs `sous issue` with
+the home's `.sous/sous` from the home's checkout, `--repo <name>` on
+`create` and `<name>#<id>` refs elsewhere, while the spec and its commit
+stay in the repository's checkout.
 
 **`sous run` in the home repository.** `sous run <issue>` typed there
 looks the issue up as the daemon does, without the ready label: it asks

@@ -156,6 +156,13 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Fixed
 
+- **The plan prompt works in a home repository again.** An entry's
+  checkout holds definitions only, so its `.sous/sous issue` was a
+  command not found on the first tracker verb. In a home the session now
+  runs every `sous issue` verb and `sous status --json` with the home's
+  `.sous/sous`, `--repo <name>` on `create` and `<name>#<id>` refs
+  elsewhere; the settings, templates, preconditions and the spec stay in
+  the entry's checkout.
 - **GitHub state labels keep a human's colour.** `sous:running`,
   `sous:blocked`, `sous:merged` and `sous:ready` were created with
   `--force` on every run, overwriting the colour and description a human

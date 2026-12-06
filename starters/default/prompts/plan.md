@@ -96,12 +96,21 @@ sous repository draws the same sequence as one diagram.
   anything else, ask the human which entry of `repos:` the task or
   feature targets, recommending one (the entry the conversation or the
   issue's existing `repo:*` label points at, else the one whose code the
-  problem is about). `<name>` is that entry's name. From then on work as
-  if `/sous-plan` had been invoked in that checkout (`cd <path>`): every
-  setting above, the tracker `.sous/sous issue` speaks to and the
-  templates come from that checkout's `.sous/sous.yaml` and `.sous/`, the preconditions are checked
-  there, and the spec is written and committed there. The home repository
-  supplies only the list. Nothing is written in the home repository.
+  problem is about). `<name>` is that entry's name. An entry's checkout
+  holds definitions only, no engine, so the session works in two places
+  from then on.
+  The home runs the tracker verbs: every `sous issue` command runs
+  from the home repository's checkout as the home's `.sous/sous issue <verb> …`,
+  which reaches the tracker the entry configures, with
+  `--repo <name>` on **create the issue** and the issue written
+  `<name>#<id>` on every other verb (each `<issue>`, `<ISSUE>`, child and
+  `--blocked-by`); `.sous/sous status --json` in step 3 runs from the home as well.
+  The entry holds the files: its checkout is `<path>`, and every setting
+  above and the templates come from that checkout's `.sous/sous.yaml` and
+  `.sous/`, the preconditions are checked there, and the spec is written
+  and committed there, as is every `git` command (`git -C <path>`). The
+  home repository supplies the list and the engine. Nothing is written in
+  the home repository.
 - **No `ISSUE`:** there is no issue yet. Ask the human for a one-line title
   and the problem to solve, unless the conversation already contains both,
   and which kind of work it is: a **feature** (several vertical slices, each
@@ -136,7 +145,8 @@ The run phase marks an issue it works on with the **state labels**
 starts here in its run record. Not every tracker carries both labels (bd
 marks a running bead by claiming it, with no label), so read both: the
 labels from **read the issue**, and the run record from
-`.sous/sous status --json`, the `runs` of its entry: a row for `ISSUE`
+`.sous/sous status --json`, the `runs` of its entry (in a home repository
+run from the home, the `runs` of the entry `<name>`): a row for `ISSUE`
 with `state` `running` counts as `<labels>:running`, and one with
 `blocked` as `<labels>:blocked`. A run on another machine shows only
 through the labels. The state and the
