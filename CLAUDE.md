@@ -46,6 +46,6 @@ Two facts the code does not show. A starter's tests ship with it and run
 inside a project's `.sous/`, where `trackers/` may hold a module adapter and
 `runs/`, `logs/` and `worktrees/` hold anything: they pin the starter's own
 file list and never assert what a folder does not contain. Beads has no
-running label: a bead is running when its status is `in_progress` and its
-owner names `sous:`, which `bd update --claim` sets; only the GitHub and
-local trackers carry `<labels>:running`.
+running label, a bead is running when `bd update --claim` has set its owner
+to `sous:<branch>`: so a prompt or a step reads run state from `sous status
+--json`, never from a `<labels>:running` label alone.
