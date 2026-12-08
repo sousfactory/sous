@@ -101,7 +101,14 @@ describe("step prompts", () => {
         expect(text, "review is read-only").toMatch(/Read-only/);
         expect(text, "review judges a decision instead of the departure it explains").toMatch(/judge the decision, not\s+the diff/);
         expect(text, "review treats an assumption as no criterion").toMatch(/An assumption is not a criterion/);
-      } else {
+        expect(text, "review works the touch list as a checklist").toMatch(/`## Where` section in the acceptance text is the measured touch list/);
+        expect(text, "a listed file left stale without a reason is a major").toMatch(/listed file left stale with no reason is\s+a `major`/);
+      } else if (name === "implement") {
+        expect(text, "implement opens every listed file before writing").toMatch(/open every file on it and read it\s+whole before you write/);
+        expect(text, "implement accounts for a listed file it leaves").toMatch(/named\s+in your summary with the reason it is left/);
+        expect(text, "the list says where, never how").toMatch(/The list says\s+where, never how/);
+      }
+      if (name !== "review") {
         expect(text, `${name}: the decisions section is the only edit under the spec folder`).toMatch(/Nothing else in the folder changes/);
         expect(text, `${name}: a decision carries its reason`).toMatch(/what you chose, and\s+why/);
         expect(text, `${name}: the branch rule the executor relies on`).toMatch(/never push/);
@@ -384,6 +391,15 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(flat).toContain("naming the reason for every split");
   });
 
+  it("locates each slice with git grep into ## Where before publishing, and 50 files is the one measured reason to split", () => {
+    expect(flat).toContain("**Locate each slice.**");
+    expect(flat).toContain("run `git grep -l -F -e <name>...`");
+    expect(flat).toContain("write the hits into `## Where` of the **child shape**");
+    expect(flat).toContain("Above 50 files, show the quiz again");
+    expect(text.indexOf("**Locate each slice.**")).toBeGreaterThan(text.indexOf("**Quiz the human**"));
+    expect(text.indexOf("**Locate each slice.**")).toBeLessThan(text.indexOf("**Publish**"));
+  });
+
   it("speaks to the tracker only through sous issue: every bold verb is a command in the inputs, no gh, bd or file commands of its own", () => {
     const inputs = flat.slice(flat.indexOf("## Inputs"), flat.indexOf("## 1. The issue"));
     for (const [verb, command] of TRACKER_VERBS) {
@@ -535,9 +551,11 @@ describe("templates/", () => {
     for (const h of ["Assumptions", "Open questions", "Decisions"]) expect(text).not.toContain(`### ${h}`);
   });
 
-  it("child.md is What to build and Acceptance criteria only, the parent and the blockers given to sous issue child; task.md is the same body", () => {
+  it("child.md is What to build, Acceptance criteria and Where, the parent and the blockers given to sous issue child; task.md has the first two", () => {
     const child = template("child");
-    expect([...child.matchAll(/^## .+$/gm)].map((m) => m[0])).toEqual(["## What to build", "## Acceptance criteria"]);
+    expect([...child.matchAll(/^## .+$/gm)].map((m) => m[0])).toEqual(["## What to build", "## Acceptance criteria", "## Where"]);
+    expect(child).toMatch(/Located, never estimated/);
+    expect(child).toMatch(/says where, never how/);
     expect(child).toContain("`sous issue child <parent>`");
     expect(child).toContain("`--blocked-by`");
     expect(child).toMatch(/never the\s+repository's build or test commands/);

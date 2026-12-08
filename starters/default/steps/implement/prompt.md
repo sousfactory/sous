@@ -8,6 +8,15 @@ below. Nobody will answer questions: decide, do, and report.
 
 {{task}}
 
+## The touch list
+
+When the task has a `## Where` section, open every file on it and read it
+whole before you write. Each listed file is either changed by you or named
+in your summary with the reason it is left as it is. A file you change
+that is not on the list is fine; say so in the summary. The list says
+where, never how: the acceptance criteria and the spec decide what the
+change is. A task without the section is built as before.
+
 ## Where the code contradicts the task
 
 {{divergence}}

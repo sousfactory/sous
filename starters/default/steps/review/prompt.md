@@ -46,6 +46,12 @@ Call the Skill tool with "code-review" and follow it, with these overrides:
   finding; a decision whose reason does not hold is a `blocker` or `major`
   as the departure itself would be. A departure no decision line explains
   is judged as before.
+- A `## Where` section in the acceptance text is the measured touch list.
+  Use it as a checklist: for each listed file, confirm the change the
+  slice implies is in the diff, or that the author's summary or a decision
+  line gives a reason it stays. A listed file left stale with no reason is
+  a `major` (a requirement only partly met); a file changed that the list
+  lacks is judged on its own merits, not as a finding.
 - Run both axes yourself, in sequence, if you cannot spawn sub-agents.
 - On the Standards axis, also report tests that are tautological,
   implementation-coupled, weakened or deleted.

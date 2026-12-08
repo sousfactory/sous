@@ -70,6 +70,14 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   the whole diff before reporting**, so a failing review lists every
   `major` it found, not the first ones, and the fix step works from a
   complete list.
+- **Starter: every child carries a measured touch list.** `/sous-plan`
+  runs `git grep -l` for the names a slice introduces, renames or removes
+  and writes the hits under `## Where` in the child's body, grouped as
+  source, tests and docs; above 50 files the quiz is shown again with the
+  list. The implement step opens every listed file before writing and
+  names in its summary any it leaves untouched; the review uses the list
+  as a checklist, and a listed file left stale with no reason is a
+  `major`. A task or bug has no list and is built as before.
 - **Starter: the plan prompt starts from one child.** One coherent change
   is one child; a split needs a reason the planner can name (a deliverable
   usable on its own, work the rest waits for, more than one context window

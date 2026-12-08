@@ -311,7 +311,12 @@ quizzing; what gets published is defined here.
 3. **Quiz the human** on granularity and edges as the skill describes,
    naming the reason for every split, and iterate until they approve the
    breakdown. Nothing is published before that.
-4. **Publish**, blockers first so every edge can reference a real id, one
+4. **Locate each slice.** Collect the names the spec introduces, renames
+   or removes that the slice owns, run `git grep -l -F -e <name>...` for
+   them on the base branch, and write the hits into `## Where` of the
+   **child shape**. Above 50 files, show the quiz again with the list:
+   the one measured reason to split.
+5. **Publish**, blockers first so every edge can reference a real id, one
    child per slice: **create a child** of the issue, the
    body in the **child shape**, and **add a blocker** for each edge. The
    run phase picks the first open child whose blockers are all closed, in
@@ -324,11 +329,11 @@ repositories. If the slices belong in different repositories, stop: that
 is cross-repository work, an epic whose children are features or tasks
 each planned on its own, and this procedure does not plan an epic.
 
-<!-- ADAPT: The body sections your steps read (here `## What to build` and `## Acceptance criteria`, which implement and review receive as one body) are `.sous/templates/child.md`; the parent and the blockers are tracker data, given to `sous issue child`. -->
+<!-- ADAPT: The body sections your steps read (here `## What to build`, `## Acceptance criteria` and `## Where`, which implement and review receive as one body) are `.sous/templates/child.md`; the parent and the blockers are tracker data, given to `sous issue child`. -->
 The acceptance criteria of a slice are the implement agent's definition of done
 and the slice reviewer's yardstick; the slice body is passed to both verbatim.
 Write criteria that can be checked from outside: behaviour, not implementation.
-No module hints, no size estimates.
+No module hints outside `## Where`, no size estimates.
 
 <!-- ADAPT: Your gate commands: what your evals run. -->
 **Criteria never name the repository's gate commands.** Each criterion is
