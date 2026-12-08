@@ -12,6 +12,7 @@ import type { Event } from "../../src/session/events.js";
 import { eventsFile, runDir, sessionFile } from "../../src/session/paths.js";
 import { saveSession } from "../../src/session/store.js";
 import { foldTimeline } from "../../src/session/timeline.js";
+import { shortIds } from "../helpers.js";
 import { trail89 } from "../helpers/trail.js";
 import { bumpIteration, createSession, markBlocked, markWorkDone, setCurrent, setWork } from "../../src/session/update.js";
 
@@ -651,6 +652,35 @@ describe("sous status: the overview", () => {
       { name: "gone", path: join(dir, "gone"), tracker: false, done: 0 },
     ]);
   });
+  it("finds the run of a short id under the id the tracker resolves it to, and answers no session for one it does not know", async () => {
+    const root = await repository("web");
+    await run(root, "proj-abc.1", "build", [start("r1", iso(10), LIVE), open("r1", "s1", iso(12), "build")]);
+    trackers.set("web", shortIds(fakeTracker({ issues: [issue({ id: "proj-abc.1", ref: "proj-abc.1" })] }), "proj-"));
+
+    const short = deps(root);
+    expect(await statusCommand(["abc.1"], short.deps)).toBe(0);
+    expect(short.err).toEqual([]);
+    expect(short.out.join("\n")).toContain("issue        proj-abc.1\n");
+    expect(short.out.join("\n")).toContain(`run          ${runDir(join(root, "runs"), "proj-abc.1")}`);
+
+    const unknown = deps(root);
+    expect(await statusCommand(["abc.9"], unknown.deps)).toBe(1);
+    expect(unknown.out).toEqual([]);
+    expect(unknown.err).toEqual(["sous status: no session for abc.9"]);
+  });
+
+  it("reads the run under the id as typed without asking the tracker", async () => {
+    const root = await repository("web");
+    await run(root, "proj-abc.1", "build", []);
+    const { deps: d, out } = deps(root, {
+      lookup: async () => {
+        throw new Error("offline");
+      },
+    });
+    expect(await statusCommand(["proj-abc.1"], d)).toBe(0);
+    expect(out.join("\n")).toContain("issue        proj-abc.1\n");
+  });
+
   it("shows a live lock without a session as running with - step and since", async () => {
     const root = await repository("web");
     await lock(root, "8.lock", LIVE, "8");

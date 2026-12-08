@@ -1063,7 +1063,10 @@ trackers, whether a daemon and the run viewer are up, and one row per
 running, blocked, crashed, interrupted and ready issue. It reads the
 tracker only for titles and ready issues, says so in a note when an
 entry's tracker is not built or does not answer, still printing the
-other entries, and writes nothing. The starter's `.sous/sous` wrapper runs the installed `sous` from any
+other entries, and writes nothing. `sous status <issue>` reads the run
+folder offline; only when there is none under the id as typed does it ask
+the tracker for the id it resolves to, so a short id finds the run `sous
+run` recorded under the tracker's full id. The starter's `.sous/sous` wrapper runs the installed `sous` from any
 directory. The project root is `SOUS_ROOT`, else the cwd when it is named
 `.sous`, else `<cwd>/.sous`; the repository is its parent. Exit codes: 2
 bad arguments, validation errors, an issue no flow or several flows

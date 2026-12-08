@@ -5,6 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFileEventLog } from "../../src/adapters/eventlog.js";
 import { worktreePathFor, type OpenSandbox, type OpenSandboxOptions } from "../../src/adapters/sandbox.js";
 import { lockPath, locksDir } from "../../src/commands/lock.js";
+import { statusCommand } from "../../src/commands/status.js";
+import { createWatcher } from "../../src/commands/watch.js";
+import type { Lookup } from "../../src/lookup.js";
 import { entryOf, existingSpecDirName, onProcessSignal, parseRunArgs, runCommand, type RunDeps, type SignalHandler, type StopSignal } from "../../src/commands/run.js";
 import { AgentProcessError } from "../../src/exec/errors.js";
 import { recordVisit, type Session } from "../../src/exec/scope.js";
@@ -16,6 +19,7 @@ import { createSession, setWork } from "../../src/session/update.js";
 import { answer, execRoot, fakeClock } from "../fakes/executor.js";
 import { fakeGit, type FakeGit } from "../fakes/git.js";
 import { fakeTracker, issue, type FakeTracker } from "../fakes/tracker.js";
+import { shortIds } from "../helpers.js";
 import { fakeSandbox, untilAborted, type AgentScript, type FakeSandbox } from "../fakes/sandbox.js";
 
 describe("parseRunArgs", () => {
@@ -626,7 +630,103 @@ describe("runCommand", () => {
     expect(await lockExists("3")).toBe(true);
   });
 
-  it("releases the lock when the tracker fails before anything else happens", async () => {
+  describe("with a short id the tracker resolves to a prefixed one", () => {
+    const FULL = "proj-abc.1";
+    beforeEach(() => {
+      tracker = shortIds(tracker, "proj-");
+      tracker.issues.set(FULL, issue({ id: FULL, ref: FULL, title: "A bead", labels: ["type:task"] }));
+    });
+
+    it("takes the lock under the resolved id, naming it as the lock's issue", async () => {
+      let held: { full?: string; short: boolean } | undefined;
+      const probing: OpenSandbox = async (options) => {
+        held = { full: await readFile(lockPath(root, FULL), "utf8"), short: await lockExists("abc.1") };
+        return openSandbox(options);
+      };
+      expect(await runCommand(["abc.1", "--flow", "walk"], deps({ openSandbox: probing }))).toBe(0);
+      expect(held).toEqual({ full: '{"pid":4242,"issue":"proj-abc.1"}\n', short: false });
+      expect(await lockExists(FULL)).toBe(false);
+    });
+
+    it("shows in sous status as one running row under the resolved id, with its step, branch and worktree, found by the short id too", async () => {
+      const lookup = async (): Promise<Lookup> => ({
+        repos: [{ name: "web", shared: false, location: { type: "local", at: "issues" }, root, repoRoot, tracker }],
+        listed: false,
+        unrunnable: [],
+      });
+      const status = async (args: string[]) => {
+        const lines: string[] = [];
+        const code = await statusCommand(args, { root, out: (l) => lines.push(l), err: (l) => lines.push(l), lookup, isAlive: (pid) => pid === 4242, probe: async () => false, engineVersion: "0.9.1" });
+        return { code, text: lines.join("\n") };
+      };
+      let seen: { rows: unknown; single: { code: number; text: string } } | undefined;
+      agent = [
+        (async () => {
+          const overview = JSON.parse((await status(["--json"])).text) as { entries: { runs: unknown }[] };
+          seen = { rows: overview.entries[0]?.runs, single: await status(["abc.1"]) };
+          return answer("w1");
+        }) as unknown as AgentScript,
+      ];
+      // The overview reads the tracker block; the run itself takes the injected tracker.
+      await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}tracker: { type: local, dir: issues, shared: false, labels: sous }\n`);
+      expect(await runCommand(["abc.1", "--flow", "walk"], deps())).toBe(0);
+      const branch = (await loadSession(sessionFile(runs(), FULL)))?.branch;
+      expect(seen?.rows).toEqual([
+        { issue: FULL, title: "A bead", state: "running", step: "work", since: expect.any(String), branch, worktree: worktreePathFor(repoRoot, branch!) },
+      ]);
+      expect(seen?.single.code).toBe(0);
+      expect(seen?.single.text).toContain("issue        proj-abc.1\n");
+    });
+
+    it("is seen by sous watch as holding the issue's lock: the daemon neither starts the issue nor removes the lock", async () => {
+      // Still ready until the run claims it: the window in which the daemon lists the issue as one to start.
+      tracker.issues.set(FULL, { ...tracker.issues.get(FULL)!, labels: ["type:task", "sous:ready"] });
+      await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}tracker: { type: local, dir: issues, shared: false, labels: sous }\n`);
+      const said: string[] = [];
+      const started: string[][] = [];
+      let lockKept = false;
+      const watching: OpenSandbox = async (options) => {
+        const watcher = createWatcher({
+          root,
+          repos: [{ name: "web", root, repoRoot, tracker, shared: false, location: { type: "local", at: join(root, "issues") } }],
+          listed: false,
+          engine: ["/usr/bin/node", "/engine/cli.js"],
+          engineVersion: "0.9.1",
+          spawn: (_command, args) => (started.push([...args]), { pid: 1, exited: new Promise(() => undefined), kill: () => undefined }),
+          isAlive: (pid) => pid === 4242,
+          out: (l) => said.push(l),
+          err: (l) => said.push(l),
+        });
+        await watcher.pass();
+        lockKept = await lockExists(FULL);
+        return openSandbox(options);
+      };
+      expect(await runCommand(["abc.1", "--flow", "walk"], deps({ openSandbox: watching }))).toBe(0);
+      expect(started).toEqual([]);
+      expect(said).toEqual([`${FULL} skipped: a run holds its lock (pid 4242)`]);
+      expect(lockKept).toBe(true);
+    });
+
+    for (const [first, second] of [
+      ["abc.1", FULL],
+      [FULL, "abc.1"],
+    ] as const) {
+      it(`refuses \`sous run ${second}\` as a running issue while \`sous run ${first}\` holds the lock`, async () => {
+        let refused: { code: number; err: string[]; opened: number } | undefined;
+        const contending: OpenSandbox = async (options) => {
+          const secondErr: string[] = [];
+          const before = opened.length;
+          const code = await runCommand([second, "--flow", "walk"], deps({ isAlive: () => true, err: (l) => secondErr.push(l) }));
+          refused = { code, err: secondErr, opened: opened.length - before };
+          return openSandbox(options);
+        };
+        expect(await runCommand([first, "--flow", "walk"], deps({ openSandbox: contending }))).toBe(0);
+        expect(refused).toEqual({ code: 1, err: [`sous run: another sous run holds ${lockPath(root, FULL)} (pid 4242, issue ${FULL})`], opened: 0 });
+      });
+    }
+  });
+
+  it("takes no lock when the tracker does not know the issue", async () => {
     await expect(runCommand(["999", "--flow", "walk"], deps())).rejects.toThrow("fakeTracker: no issue 999");
     expect(await lockExists("999")).toBe(false);
     expect(opened).toEqual([]);

@@ -1,7 +1,7 @@
 /**
  * `sous status [<issue>] [--json]`. With an issue: session facts and the
- * timeline, read from `<runsDir>/<issue>/` alone, never the tracker, so it
- * works offline. Without one: the factory overview, the entries `sous watch`
+ * timeline, read from `<runsDir>/<issue>/`, offline; only an issue with no
+ * session under the id as typed asks the tracker for the id it resolves to. Without one: the factory overview, the entries `sous watch`
  * would serve, their trackers, the daemon, the run viewer and the issues that
  * need attention; only the tracker parts go online, and a tracker that does
  * not answer is a note, never a failure. Neither form writes anything.
@@ -526,11 +526,36 @@ const parseStatusArgs = (args: readonly string[]): StatusArgs | undefined => {
   return issue === "" || issue.startsWith("-") ? undefined : { issue, json };
 };
 
-const issueStatus = async (issue: string, json: boolean, deps: StatusDeps): Promise<number> => {
+/**
+ * The id the tracker of the entry at `root` resolves `typed` to, as `sous run` does before it locks
+ * and records a run; undefined when the lookup, the entry or the tracker does not answer with one.
+ */
+const resolvedId = async (root: string, typed: string, lookup: () => Promise<Lookup>): Promise<string | undefined> => {
+  try {
+    const entry = (await lookup()).repos.find((r) => r.root === root);
+    return entry === undefined ? undefined : (await entry.tracker.getIssue(typed)).id;
+  } catch {
+    return undefined;
+  }
+};
+
+/**
+ * Offline for an id that has a session under the name typed; only when there is none, the tracker
+ * resolves it, so a short id finds the run `sous run` recorded under the tracker's full id.
+ */
+const issueStatus = async (typed: string, json: boolean, deps: StatusDeps): Promise<number> => {
   const { runs, logs } = projectDirs(deps.root, loadSettings(join(deps.root, SETTINGS_FILE)));
-  const session = await loadSession(sessionFile(runs, issue));
+  let issue = typed;
+  let session = await loadSession(sessionFile(runs, issue));
   if (session === undefined) {
-    deps.err(`sous status: no session for ${issue}`);
+    const resolved = await resolvedId(deps.root, typed, deps.lookup ?? (() => overviewLookupOf(deps.root)));
+    if (resolved !== undefined && resolved !== typed) {
+      issue = resolved;
+      session = await loadSession(sessionFile(runs, issue));
+    }
+  }
+  if (session === undefined) {
+    deps.err(`sous status: no session for ${typed}`);
     return 1;
   }
   const timeline = foldTimeline(await createFileEventLog(eventsFile(runs, issue)).readAll());

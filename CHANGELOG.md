@@ -164,6 +164,16 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Fixed
 
+- **A run started with a short id is locked under the tracker's id.**
+  `sous run abc.1` on a tracker that resolves it to `proj-abc.1` took its
+  lock as `abc.1` while the run record, branch and worktree were named
+  `proj-abc.1`: `sous status` and the UI showed one run twice, `sous run
+  proj-abc.1` could start beside it, and `sous status abc.1` found no
+  session. `sous run` now resolves the issue before it takes the lock and
+  locks the resolved id, so both spellings contend for one lock, the run
+  shows once and `sous watch` sees it; `sous status <issue>` asks the
+  tracker for the resolved id when there is no session under the id as
+  typed. An id the tracker does not know fails before any lock is taken.
 - **The plan prompt works in a home repository again.** An entry's
   checkout holds definitions only, so its `.sous/sous issue` was a
   command not found on the first tracker verb. In a home the session now

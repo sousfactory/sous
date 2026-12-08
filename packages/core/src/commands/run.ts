@@ -250,9 +250,12 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
     return 2;
   }
 
+  // Resolved before the lock: a short id and the tracker's full one name the same run, so the lock,
+  // the run record, the branch and the worktree all carry the id the tracker resolves it to.
+  const issue = await tracker.getIssue(parsed.issue);
   // Per issue: runs on other issues may go on beside this one.
-  const lockFile = lockPath(root, parsed.issue);
-  const lock = await acquireLock(lockFile, { pid: deps.pid ?? process.pid, issue: parsed.issue }, deps.isAlive ?? isProcessAlive);
+  const lockFile = lockPath(root, issue.id);
+  const lock = await acquireLock(lockFile, { pid: deps.pid ?? process.pid, issue: issue.id }, deps.isAlive ?? isProcessAlive);
   if (!lock.ok) {
     err(`sous run: ${describeLock(lockFile, lock.status)}`);
     return 1;
@@ -298,7 +301,6 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
   });
 
   try {
-    const issue = await tracker.getIssue(parsed.issue);
     // The flow the labels imply, by the rule `sous watch` follows too; a named one is taken as named.
     let flowChoice = parsed.flow;
     if (flowChoice === undefined) {
@@ -414,7 +416,7 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
         tracker,
         events,
         persist,
-        repoLock: createRepoLock(repoLockPath(root), { pid: deps.pid ?? process.pid, issue: parsed.issue }, deps.isAlive ?? isProcessAlive),
+        repoLock: createRepoLock(repoLockPath(root), { pid: deps.pid ?? process.pid, issue: issue.id }, deps.isAlive ?? isProcessAlive),
         clock,
         baseBranch: settings.baseBranch,
         templatesDir: dirs.templates,

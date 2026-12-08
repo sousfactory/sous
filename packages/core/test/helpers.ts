@@ -16,3 +16,14 @@ export const io = () => {
   const err: string[] = [];
   return { out, err, deps: { out: (l: string) => out.push(l), err: (l: string) => err.push(l) } };
 };
+
+/**
+ * A tracker that also finds an issue by a short id, as beads finds `proj-abc.1` by `abc.1`:
+ * an id the store does not hold is looked up as `<prefix><id>`; everything else is the tracker's own.
+ */
+export const shortIds = <T extends { getIssue(id: string): Promise<{ id: string }> }>(tracker: T, prefix: string): T => {
+  const getIssue = tracker.getIssue.bind(tracker);
+  return Object.assign(tracker, {
+    getIssue: (async (id: string) => getIssue(id).catch(() => getIssue(`${prefix}${id}`))) as T["getIssue"],
+  });
+};
