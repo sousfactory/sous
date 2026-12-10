@@ -400,6 +400,15 @@ describe.each(PLANS)("prompts/%s", (_name, text, ref) => {
     expect(text.indexOf("**Locate each slice.**")).toBeLessThan(text.indexOf("**Publish**"));
   });
 
+  it("answers the vendored skills' ask for a tracker: the inputs are the configuration /setup-matt-pocock-skills would have given", () => {
+    expect(flat).toContain("Where a vendored skill says to run `/setup-matt-pocock-skills` or to read `docs/agents/issue-tracker.md`, this list is that configuration");
+    expect(flat).toContain("where it says to publish to the issue tracker or to apply a `ready-for-agent` label, this prompt says what to publish instead");
+    for (const skill of ["to-tickets", "to-spec", "code-review"]) {
+      const asks = readFileSync(join(root, "skills", skill, "SKILL.md"), "utf8");
+      expect(asks, `${skill} asks for the tracker in the words the prompt answers`).toContain("/setup-matt-pocock-skills");
+    }
+  });
+
   it("speaks to the tracker only through sous issue: every bold verb is a command in the inputs, no gh, bd or file commands of its own", () => {
     const inputs = flat.slice(flat.indexOf("## Inputs"), flat.indexOf("## 1. The issue"));
     for (const [verb, command] of TRACKER_VERBS) {
