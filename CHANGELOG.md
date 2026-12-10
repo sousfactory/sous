@@ -5,6 +5,15 @@ One section per version, newest first; the release workflow publishes the
 section of the tagged version as the GitHub Release. Versions before 0.4.0
 are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
+## Unreleased
+
+### Fixed
+
+- **Starter test: the `ctx.skillsDir` check reads the starter's own files
+  only.** It walked everything under `.sous/`, so in a project an old run
+  log under `logs/` that quoted the placeholder failed `npm test` in
+  `.sous/`; it now reads the starter's file list, like the other checks.
+
 ## 0.10.0
 
 ### Breaking

@@ -106,15 +106,8 @@ describe("starter", () => {
 });
 
 describe("ctx.skillsDir is gone", () => {
-  /** Every file init copies into a project, tests and installed packages aside. */
-  const shipped = (dir: string): string[] =>
-    readdirSync(dir, { withFileTypes: true }).flatMap((e) => {
-      const path = join(dir, e.name);
-      if (e.isDirectory()) return ["node_modules", "test"].includes(e.name) && dir === root ? [] : shipped(path);
-      return [path];
-    });
-
+  // The starter's own files only, its tests aside: in a project this folder also holds runs/, logs/ and worktrees/, which may contain anything.
   it("no shipped file tells an author to use {{ctx.skillsDir}}, which sous validate refuses", () => {
-    for (const file of shipped(root)) expect(readFileSync(file, "utf8"), file).not.toContain("ctx.skillsDir");
+    for (const file of starterFiles.filter((f) => !f.startsWith(join(root, "test")))) expect(readFileSync(file, "utf8"), file).not.toContain("ctx.skillsDir");
   });
 });
