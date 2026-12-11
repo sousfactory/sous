@@ -1,6 +1,6 @@
 ---
 name: sous-setup
-description: Set up the sous software factory, step by step. Interactive: asks first whether sous serves one repository or several, then which tracker holds the work (GitHub or bd) and writes the tracker: block with the human, checks prerequisites, installs and inits sous-factory if .sous/ is missing (for several, the engine in a home repository with repos: and a definitions-only .sous/ in each listed repository via sous init --no-install), adapts steps/verify/eval.ts, sous.yaml, the flows and prompts/plan.md with the human, verifies, and offers /sous-migrate for a development-loop skill the repository already has. Use as /sous-setup ("set up sous", "sous setup"); skips what is already done.
+description: Set up the sous software factory, step by step. Interactive: asks first whether sous serves one repository or several, then which tracker holds the work (GitHub or bd) and writes the tracker: block with the human, checks prerequisites, asks which starter to install (default: the plan-and-deliver loop; minimal: the start for writing your own flows), installs and inits sous-factory if .sous/ is missing, which installs the skills the starter's skills/INSTALL lists into the skills folder of every agent the flows name (for several, the engine in a home repository with repos: and a definitions-only .sous/ in each listed repository via sous init --no-install), adapts the files the copied starter has (sous.yaml and the flows; steps/verify/eval.ts and prompts/plan.md where present) with the human, verifies, and offers /sous-migrate for a development-loop skill the repository already has. Use as /sous-setup ("set up sous", "sous setup"); skips what is already done.
 disable-model-invocation: true
 ---
 
@@ -48,21 +48,41 @@ checkout's own, `git remote get-url origin`), for `local` the folder
 
 ## 2. Install and init
 
-Skip when `.sous/sous.yaml` exists. Otherwise, from the repository root:
+Skip when `.sous/sous.yaml` exists; the starter is chosen then, and
+nothing is asked. Otherwise first ask which starter to install; recommend
+**default**:
+
+- **default**: the plan-and-deliver loop: the `task`, `feature` and
+  `bench` flows, the verify checks, the plan prompt and the vendored
+  skills. For a project that wants a working factory.
+- **minimal**: the `bench` flow, its two steps, the INSTALL list and the
+  tests. The start for writing your own flows.
+
+Then, from the repository root, with the answer:
 
 ```
 npm install -D sous-factory
-npx sous init
+npx sous init                      # default
+npx sous init --starter minimal    # minimal
 ```
 
-`init` copies the starter into `.sous/`, installs it and places `/sous-plan`
-and `sous-run` under `.claude/skills/`. Read its checklist output.
+`init` copies the starter into `.sous/`, installs it and installs the
+skills the starter's `skills/INSTALL` lists into the skills folder of
+every agent the flows name (`.claude/skills/` for claude,
+`.agents/skills/` for codex). Read its checklist output.
 
 ## 3. Adapt, one file at a time
 
-Read the file, propose the edit, show the diff, write on a yes.
+Read the file, propose the edit, show the diff, write on a yes. Adapt
+only what the copied starter has: look in `.sous/` for each file or key
+below before its item, and when it is missing skip the item with one line
+saying why (the `minimal` starter, for one, has no
+`steps/verify/eval.ts`, no `prompts/plan.md` and no `allowedLabels` in
+its `bench` flow: it has no verify step, no plan step and no labels to
+route on). Do not go by `init`'s checklist alone: it names
+`allowedLabels` and the labels to create for every starter.
 
-1. `.sous/steps/verify/eval.ts`: `CHECKS`. Find candidates in the repository first and propose them:
+1. `.sous/steps/verify/eval.ts`, when present: `CHECKS`. Find candidates in the repository first and propose them:
    `package.json` scripts (`test`, `typecheck`, `lint`, `build`),
    `gradlew` (`./gradlew build`), `Cargo.toml` (`cargo test`),
    `Makefile` targets, `pyproject.toml` (`pytest`). One `{ command }` per
@@ -104,15 +124,17 @@ Read the file, propose the edit, show the diff, write on a yes.
      (<https://github.com/sousfactory/sous/blob/main/docs/manual.md#18-write-an-adapter>),
      lists them, and `sous validate` names any it lacks.
 3. `.sous/flows/*.yaml`: every `agent:` model (ask which Claude or Codex
-   model to use; one answer for all is fine) and `allowedLabels`. The
-   labels are what the tracker reports for an issue:
+   model to use; one answer for all is fine) and, in the flows that have
+   it, `allowedLabels`. When no flow has `allowedLabels`, skip it and the
+   labels below in one line: no flow routes on a label. The labels are
+   what the tracker reports for an issue:
    - `github`: offer to create them now: `gh label create type:task`,
      `gh label create type:bug`, `gh label create type:feature` (each
      with `--force`).
    - `beads`: nothing to create; the tracker derives `type:feature`
      (epic or feature), `type:bug` and `type:task` from the bead type.
    - `local` or a module: the issue files or the module list them.
-4. `.sous/prompts/plan.md`: go through every `<!-- ADAPT: ... -->` note
+4. `.sous/prompts/plan.md`, when present: go through every `<!-- ADAPT: ... -->` note
    top to bottom, ask what the note asks, edit the text, and delete the
    note once applied. Leave a note in place only when the human defers it.
 
@@ -125,7 +147,8 @@ cd .sous && ./sous validate && npx vitest run
 Both must pass; fix what they report. Then print the smoke test for the
 human to run on an issue of their choice (a number for GitHub, a bead id
 for bd): `./sous run <issue> --flow bench` (the `bench` flow has
-`lifecycle: steps`, so it changes nothing on the issue).
+`lifecycle: steps`, so it changes nothing on the issue). Both starters
+have it.
 
 ## 5. An existing development loop
 
@@ -138,7 +161,10 @@ starter's own skills and `/sous-plan`. Read only the front matter and
 the headings; this is a pointer, not a port.
 
 If none is found, say so in one line. If one or more are found, name
-each with its path and one line on what it does, and ask the human:
+each with its path and one line on what it does, and ask the human. With
+the `minimal` starter (no `task` or `feature` flow in `.sous/flows/`),
+say in one line that porting it is the natural next step: the project
+writes its own flows, and `/sous-migrate` turns this loop into one.
 
 - **Port it now** with `/sous-migrate <skill>`. If `.claude/skills/sous-migrate/`
   is missing, install it first, the same way as this skill:
@@ -192,8 +218,9 @@ CLI, and per tracker in use `gh auth status` or `bd info`.
 ## S2. Install the engine in the home repository, or extend it
 
 - **No `.sous/sous.yaml` in the home repository:** from its root, as in
-  step 2 above, `npm install -D sous-factory` and `npx sous init`. Read
-  the checklist. `sous run <issue>` and `sous watch` typed there ask the
+  step 2 above: ask which starter, then `npm install -D sous-factory`
+  and `npx sous init` (with `--starter minimal` for minimal). Read the
+  checklist. `sous run <issue>` and `sous watch` typed there ask the
   trackers of the listed repositories, and the home's own only when
   `repos:` lists the home itself. The home's own `tracker:` block must
   still be valid when the home is not listed: every command reads the
@@ -208,15 +235,23 @@ with another path is the human's call.
 
 ## S3. A definitions-only `.sous/` in each listed repository
 
-For each listed repository without `.sous/sous.yaml`, from the home
-repository's root (the path resolves against the current directory):
+First ask which starter the listed repositories without `.sous/sous.yaml`
+get: once for all of them (offer the home repository's answer from S2,
+or `default`, recommended, when S2 asked nothing) or per repository, as
+the human prefers; the choices and their one-line descriptions are those
+of step 2. Then for each of them, from the home repository's root (the
+path resolves against the current directory), with `--starter minimal`
+where the answer is minimal:
 
 ```
 .sous/node_modules/.bin/sous init --no-install <path>
+.sous/node_modules/.bin/sous init --no-install --starter minimal <path>
 ```
 
 It copies the starter, writes `engine:` for the home repository's engine,
-places `/sous-plan` and `sous-run` in that repository's `.claude/skills/`, and writes no
+installs the skills the starter's `skills/INSTALL` lists into that
+repository's skills folder of every agent the flows name
+(`.claude/skills/` for claude, `.agents/skills/` for codex), and writes no
 wrapper and runs no `npm install`. Its checklist ends with the `repos:`
 entry; check it matches what S2 wrote. A repository that already has a
 `.sous/` with its own `sous` wrapper or `node_modules` is left as it is;
@@ -231,7 +266,8 @@ repository's engine runs them. Ask yes or no for each; the default is no.
 
 For each listed repository, step 3 above, one file at a time in its
 `.sous/`: `steps/verify/eval.ts`, `sous.yaml` (an `engine:` line is
-already there; keep it), the flows and `prompts/plan.md`. The `tracker:`
+already there; keep it), the flows and `prompts/plan.md`, skipping as
+step 3 does what that repository's starter does not have. The `tracker:`
 block is written with the human per repository from the answers of S1:
 its own tracker,
 

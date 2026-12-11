@@ -76,9 +76,11 @@ Install the setup skill into the repository, then run it in Claude Code:
 cp -r <clone of github.com/sousfactory/sous>/skills/sous-setup .claude/skills/
 ```
 
-`/sous-setup` checks the prerequisites, runs the install and init below
-when `.sous/` is missing, then goes through the files that need adapting
-one at a time, shows every edit as a diff, and runs `validate` and the
+`/sous-setup` checks the prerequisites, asks which starter to install
+(`default`, recommended, or `minimal`; the two starters are under [By hand](#by-hand)
+below) and runs the install and init below when `.sous/` is missing,
+then goes through the files that need adapting, only those the copied
+starter has, one at a time, shows every edit as a diff, and runs `validate` and the
 tests. Last, it looks for a development-loop skill the repository already
 has and offers to port it with `/sous-migrate` now or later. It skips what is already done, so it is safe to run again
 later. The skill is not part of the package, since it runs *before* the
@@ -99,7 +101,8 @@ checkout. For one it goes on as above. For several it asks for the home
 repository and the `name: path` entries, installs the engine there (or
 extends an existing home repository's `repos:`), writes a
 definitions-only `.sous/` into each listed repository with `sous init
---no-install <path>`, offering per repository the `npm install` in its
+--no-install <path>` (asking the starter once for all of them or per
+repository, and passing `--starter minimal` where that is the answer), offering per repository the `npm install` in its
 `.sous/` for authoring steps and running their tests, adapts and
 validates each, and ends by naming `./sous watch` in the home repository
 and, for repositories on a shared planning tracker, the `repo:<name>`

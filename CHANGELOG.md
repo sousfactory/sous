@@ -7,6 +7,16 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ## Unreleased
 
+### Changed
+
+- **`/sous-setup` asks which starter to install.** Before `init` it
+  offers `default` (the plan-and-deliver loop, recommended) or `minimal`
+  (the start for writing your own flows) and runs `npx sous init
+  --starter minimal` for the latter, also for the listed repositories of
+  a several-repository setup. It then adapts only the files the copied
+  starter has, and describes skill installation as what the starter's
+  `skills/INSTALL` lists.
+
 ### Fixed
 
 - **Starter test: the `ctx.skillsDir` check reads the starter's own files
