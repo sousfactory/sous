@@ -30,7 +30,12 @@ const ajv = new Ajv({ allErrors: true });
 const describe = (errors: ErrorObject[] | null | undefined): string =>
   (errors ?? [])
     .map((e) => {
-      const extra = e.keyword === "additionalProperties" ? ` (${String(e.params["additionalProperty"])})` : "";
+      const extra =
+        e.keyword === "additionalProperties"
+          ? ` (${String(e.params["additionalProperty"])})`
+          : e.keyword === "enum" && Array.isArray(e.params["allowedValues"])
+            ? `: ${e.params["allowedValues"].map(String).join(", ")}`
+            : "";
       return `${e.instancePath === "" ? "/" : e.instancePath} ${e.message ?? e.keyword}${extra}`;
     })
     .join("; ");

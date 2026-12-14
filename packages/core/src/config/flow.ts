@@ -11,7 +11,7 @@ export const DONE = "done";
 export const BLOCKED = "blocked";
 export const TERMINALS: readonly string[] = [DONE, BLOCKED];
 
-export type AgentKind = "claude" | "codex";
+export type AgentKind = "claude" | "codex" | "opencode" | "copilot";
 export type Agent = { kind: AgentKind; model: string };
 
 export type Route = { to: string; when?: string; else?: true };
@@ -70,7 +70,7 @@ const check = checker<FlowDoc>({
             type: "object",
             required: ["kind", "model"],
             additionalProperties: false,
-            properties: { kind: { enum: ["claude", "codex"] }, model: { type: "string", minLength: 1 } },
+            properties: { kind: { enum: ["claude", "codex", "opencode", "copilot"] }, model: { type: "string", minLength: 1 } },
           },
           with: { type: "object", additionalProperties: { type: "string" } },
           resume: { type: "string" },

@@ -43,6 +43,8 @@ describe("sandbox helpers", () => {
     expect(formatToolArgs({ command: "ls", description: "list" })).toBe("ls");
     expect(formatToolArgs({ file_path: "/r/a.ts" })).toBe("/r/a.ts");
     expect(formatToolArgs({ skill: "tdd" })).toBe("tdd");
+    // OpenCode's skill tool names its skill in `id`.
+    expect(formatToolArgs({ id: "grilling" })).toBe("grilling");
     expect(formatToolArgs({ other: "x".repeat(300) })).toHaveLength(201);
   });
 });
@@ -179,6 +181,22 @@ describe("createRunAgent", () => {
       usage: { inputTokens: 600, outputTokens: 50, cacheCreationInputTokens: 0, cacheReadInputTokens: 400 },
     });
     expect(viaCodex.calls[0]?.command).toEqual(["codex", "exec", "--json", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-x", "-"]);
+  });
+
+  it("hands the command's env to the process, merged over the inherited one by the exec; a provider without env runs as before", async () => {
+    const copilotLines = [
+      JSON.stringify({ type: "session.start", sessionId: "c1" }),
+      JSON.stringify({ type: "assistant.message", data: { content: tagged(JSON.stringify(work)) } }),
+      JSON.stringify({ type: "result", sessionId: "c1", exitCode: 0 }),
+    ];
+    const viaCopilot = scripted(streaming(copilotLines));
+    expect(await createRunAgent({ exec: viaCopilot.exec, idleTimeoutSeconds: 60 })(request({ agent: { kind: "copilot", model: "claude-sonnet-4.5" } }))).toMatchObject({ envelope: work, sessionId: "c1" });
+    expect(viaCopilot.calls[0]?.command).toEqual(["copilot", "--output-format", "json", "--allow-all-tools", "--model", "claude-sonnet-4.5"]);
+    expect(viaCopilot.calls[0]?.options).toMatchObject({ stdin: "Implement #12", env: { COPILOT_AUTO_UPDATE: "false" } });
+
+    const viaClaude = scripted(streaming([init("s1"), assistant(tagged(JSON.stringify(work)))]));
+    await createRunAgent({ exec: viaClaude.exec, idleTimeoutSeconds: 60 })(request());
+    expect(viaClaude.calls[0]?.options).not.toHaveProperty("env");
   });
 
   it("carries the call's cost when the stream reported one, the invalid-output retry's added, and none otherwise", async () => {

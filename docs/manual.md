@@ -56,7 +56,8 @@ its `engine:` range, no wrapper and no install. Its `package.json` stays
 for the editor and the project's tests, an `npm install` away when you
 author steps there. Skills live per served repository: `init` installs
 them into that repository's `.claude/skills/` (and `.agents/skills/` for
-Codex), where its agents run; the home repository holds none.
+Codex, OpenCode and Copilot), where its agents run; the home repository
+holds none.
 
 ### Prerequisites
 
@@ -66,7 +67,8 @@ Once per machine:
 - For the GitHub tracker (the starter's default): the `gh` CLI, logged in
   (`gh auth status`).
 - The agent CLI the flows name on the `PATH`: `claude` (the starter's
-  default) or `codex`. The sandbox runs them as subprocesses.
+  default), `codex`, `opencode` or `copilot` (GitHub Copilot CLI), logged
+  in to its model provider. The sandbox runs them as subprocesses.
 
 ### The guided route
 
@@ -140,7 +142,9 @@ npx sous init
 3. installs the skills `.sous/skills/INSTALL` lists (one `<name>` or
    `<name> model-invocable` per line) into the skills folder of every agent
    provider the flows name: `.claude/skills/` for `claude`, `.agents/skills/`
-   for `codex` (`.claude/skills/` alone when there are no flows). An entry
+   for `codex`, `opencode` and `copilot`, the folder all three read
+   (`.claude/skills/` alone
+   when there are no flows). An entry
    names the starter's own `skills/<name>` first and the skill of that name
    the package ships second, so a starter overrides an engine skill by
    carrying a folder of its name; the package ships `sous-run`. Each
@@ -180,7 +184,7 @@ What the repository looks like afterwards:
 ```
 your-project/
 ├── .claude/skills/<name>/        # every skill .sous/skills/INSTALL lists, sous-plan and the package's sous-run among them; installed by init
-├── .agents/skills/<name>/        # the same for codex, only when a flow names a codex agent
+├── .agents/skills/<name>/        # the same for codex, opencode and copilot, only when a flow names one of them
 ├── specs/<id>-<slug>/spec.md     # written by /sous-plan; the specsDir setting, ../specs from .sous
 └── .sous/
     ├── .gitignore                # written by init: logs/, runs/, locks/, worktrees/, node_modules/
@@ -513,7 +517,7 @@ entry: draft
 steps:
   - id: draft
     uses: write-draft                         # a step name under stepsDir
-    agent: { kind: claude, model: claude-opus-5-5 }   # or { kind: codex, model: … }
+    agent: { kind: claude, model: claude-opus-5-5 }   # or { kind: codex, model: … }, { kind: opencode, model: <provider>/<model> }, { kind: copilot, model: … }
     resume: ${{ steps.draft?.session }}       # optional: an agent session to continue
     with:
       topic: ${{ ctx.work.ref + " " + ctx.work.title }}
@@ -666,7 +670,8 @@ nothing for `idleTimeoutSeconds` is terminated and counts as a failed
 process, unless a complete `<result>` envelope had already arrived: then
 the envelope is judged by the step's eval like any other. A provider's
 stream also says when the answer is finished (Claude's `result` line,
-Codex's `turn.completed`); the process then gets five seconds to exit by
+Codex's `turn.completed`, Copilot's `result`; OpenCode has none and its call ends when the
+process exits); the process then gets five seconds to exit by
 itself and is stopped after that, and the call succeeds whatever exit
 code the stop produced. Such a call ends with outcome `ok` and `stopped:
 "after-answer"` on its `iteration.agent.end` event, and its log with the
@@ -751,7 +756,7 @@ which changes its exit code: `warning: ~/.claude/skills/<name> shadows
 listed skill the home directory also holds, and `warning:
 .claude/skills/<name> missing; run sous init` for a listed skill absent
 from the skills folder of an agent the flows name (`.agents/skills/` for
-Codex). It resolves each entry as init does, the project's
+Codex, OpenCode and Copilot). It resolves each entry as init does, the project's
 `skills/<name>` first and the package's skill second, and warns about an
 entry neither holds. Without a list it says nothing about skills.
 
@@ -1023,8 +1028,10 @@ the agent CLI reported one; a call that reported none has no `costUsd`,
 never `0`. The timeline sums each span and each run segment from these.
 
 **What a run costs.** The figure is the agent CLI's own, never computed
-by sous: the Claude CLI reports `total_cost_usd` for every call, Codex
-reports tokens only. What it means depends on the plan the CLI runs
+by sous: Claude and OpenCode report cost, Codex and Copilot do not. The
+Claude CLI reports `total_cost_usd` for every call, OpenCode the cost of
+each step (sous keeps the last step's); Codex reports tokens only, and
+Copilot neither tokens nor cost. What it means depends on the plan the CLI runs
 under: with an API key it is what the call is billed, under a subscription
 it is the CLI's estimate, not a bill. `sous status` prints `cost $x.xx` on each step and
 run line, `$x.xx+` when some calls reported no cost (a lower bound), and
@@ -1194,8 +1201,10 @@ reviewer, a new model name.
     agent: { kind: codex, model: gpt-5.5 }      # was claude; the reviewer is now a second opinion
 ```
 
-`kind` is `claude` or `codex`; the CLI of that name must be on the
-`PATH`. Mixing vendors per entry is the point: the step that implemented
+`kind` is `claude`, `codex`, `opencode` or `copilot`; the CLI of that name must be
+on the `PATH`. The `model` is handed to the CLI unchanged: for `opencode`
+it is OpenCode's `provider/model` form (`anthropic/claude-sonnet-4-5`), or
+`provider/model#variant` for a model variant (`openai/gpt-5#high`). Mixing vendors per entry is the point: the step that implemented
 and the step that reviews need not share a model. `maxIterations` and
 `loop` can be overridden per entry too.
 
@@ -1883,7 +1892,7 @@ The prompts reach a skill the way its author wrote it, "call the Skill
 tool with "<skill>"", and so does one skill reaching another (`implement`
 reaches `tdd`, `tdd` reaches `codebase-design`); the agent finds the copy
 `sous init` installed into `.claude/skills/` (`.agents/skills/` for
-Codex). `test/prompts.test.ts` pins which prompt calls which skill. To
+Codex, OpenCode and Copilot). `test/prompts.test.ts` pins which prompt calls which skill. To
 update a vendored skill: copy the upstream folder over the vendored one
 verbatim, note the commit in `VENDORED.md`, and re-run init so the
 installed copy follows: `sous init --force --starter <dir>` from a

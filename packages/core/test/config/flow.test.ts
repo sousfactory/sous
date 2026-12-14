@@ -57,6 +57,18 @@ describe("parseFlow", () => {
     expect(() => parseFlow(fixture("invalid", "flows", "not-yaml.yaml"))).toThrow(/not-yaml\.yaml: invalid YAML/);
   });
 
+  it("accepts an opencode agent with a provider/model and a copilot agent; refuses an unknown kind naming the known ones", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sous-kind-"));
+    const flow = (agent: string): string => {
+      const file = join(dir, "f.yaml");
+      writeFileSync(file, `entry: a\nsteps:\n  - { id: a, uses: x, agent: ${agent}, routes: [{ to: done }] }\n`);
+      return file;
+    };
+    expect(parseFlow(flow("{ kind: opencode, model: anthropic/claude-sonnet-4-5 }")).steps[0]?.agent).toEqual({ kind: "opencode", model: "anthropic/claude-sonnet-4-5" });
+    expect(parseFlow(flow("{ kind: copilot, model: claude-sonnet-4.5 }")).steps[0]?.agent).toEqual({ kind: "copilot", model: "claude-sonnet-4.5" });
+    expect(() => parseFlow(flow("{ kind: gemini, model: m }"))).toThrow(/agent\/kind must be equal to one of the allowed values: claude, codex, opencode, copilot/);
+  });
+
   it("rejects non-string with values and an else other than true", () => {
     const dir = mkdtempSync(join(tmpdir(), "sous-pipe-"));
     const file = join(dir, "p.yaml");

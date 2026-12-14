@@ -15,8 +15,8 @@ live in your repository's `.sous/` and are yours to edit.
 
 ## Install
 
-Once per machine: Node 22, `gh auth login`, and `claude` or `codex` on the
-`PATH`. Then, from a repository's root:
+Once per machine: Node 22, `gh auth login`, and `claude`, `codex`, `opencode` or
+`copilot` on the `PATH`. Then, from a repository's root:
 
 ```
 npm install -D sous-factory

@@ -178,6 +178,24 @@ describe("initCommand: the skills of skills/INSTALL", () => {
     expect(await readFile(join(s.repoRoot, ".agents", "skills", "implement", "agents", "openai.yaml"), "utf8")).not.toContain("allow_implicit_invocation");
   });
 
+  it("installs into .agents/skills/ when a flow names an opencode agent", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const flow = join(starter, "flows", "good.yaml");
+    await writeFile(flow, (await readFile(flow, "utf8")).replace("{ kind: claude, model: claude-opus-5-5 }", "{ kind: opencode, model: anthropic/claude-sonnet-4-5 }"), "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(join(s.repoRoot, ".agents", "skills"))).toEqual(["implement/SKILL.md", "implement/agents/openai.yaml", "sous-plan/SKILL.md", "sous-run/SKILL.md", "tdd/SKILL.md", "tdd/tests.md"]);
+  });
+
+  it("installs into .agents/skills/ when a flow names a copilot agent", async () => {
+    const starter = await claudeOnly(await starterOf());
+    const flow = join(starter, "flows", "good.yaml");
+    await writeFile(flow, (await readFile(flow, "utf8")).replace("{ kind: claude, model: claude-opus-5-5 }", "{ kind: copilot, model: claude-sonnet-4.5 }"), "utf8");
+    const s = await setup();
+    expect(await initCommand(["--no-install", "--starter", starter], s.deps)).toBe(0);
+    expect(await tree(join(s.repoRoot, ".agents", "skills"))).toEqual(["implement/SKILL.md", "implement/agents/openai.yaml", "sous-plan/SKILL.md", "sous-run/SKILL.md", "tdd/SKILL.md", "tdd/tests.md"]);
+  });
+
   it("installs for claude when the starter has no flows", async () => {
     const starter = await starterOf();
     const { rm } = await import("node:fs/promises");

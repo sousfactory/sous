@@ -1,6 +1,6 @@
 /**
  * What an agent CLI is to sous: a command line for one call and a parser for
- * the lines it streams back. One module per agent (`claude.ts`, `codex.ts`),
+ * the lines it streams back. One module per agent (`claude.ts`, `codex.ts`, `opencode.ts`, `copilot.ts`),
  * nothing else differs between them. The runner, the log, the envelope and
  * the retry are shared and live in `../sandbox.ts`.
  */
@@ -14,8 +14,11 @@ export type CommandRequest = {
   resumeSession?: string;
 };
 
-/** `argv[0]` is the executable; the prompt goes on stdin, never into argv (Linux caps argv at 128 KiB). */
-export type AgentCommand = { argv: string[]; stdin: string };
+/**
+ * `argv[0]` is the executable; the prompt goes on stdin, never into argv (Linux caps argv at 128 KiB).
+ * `env`, when given, is merged over the inherited environment for the agent's process.
+ */
+export type AgentCommand = { argv: string[]; stdin: string; env?: Record<string, string> };
 
 export type StreamEvent =
   /** The session id the CLI assigned or continued; the last one seen is the call's. */

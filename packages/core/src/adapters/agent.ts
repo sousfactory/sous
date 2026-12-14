@@ -8,12 +8,14 @@ import { validator } from "../config/schema.js";
 import type { Envelope } from "../index.js";
 import { claude } from "./agents/claude.js";
 import { codex } from "./agents/codex.js";
+import { copilot } from "./agents/copilot.js";
+import { opencode } from "./agents/opencode.js";
 import type { Provider } from "./agents/provider.js";
 
 export const RESULT_TAG = "result";
 
 /** The provider of every agent kind a flow may name. */
-export const PROVIDERS: Readonly<Record<AgentKind, Provider>> = { claude, codex };
+export const PROVIDERS: Readonly<Record<AgentKind, Provider>> = { claude, codex, opencode, copilot };
 
 export const selectAgent = ({ kind }: Agent): Provider => PROVIDERS[kind];
 

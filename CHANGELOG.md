@@ -5,6 +5,32 @@ One section per version, newest first; the release workflow publishes the
 section of the tagged version as the GitHub Release. Versions before 0.4.0
 are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
+## Unreleased
+
+### Added
+
+- **OpenCode as an agent provider.** A flow entry names
+  `agent: { kind: opencode, model: <provider>/<model> }` and the step runs
+  through `opencode run --format json`, the prompt on stdin, the model
+  passed unchanged (`provider/model#variant` too), `resume:` continuing the
+  OpenCode session. Its text, tool calls (`read(src/a.ts)`,
+  `skill(grilling)`), usage and cost land in the agent log and the run
+  record; an OpenCode error is the answer the log shows. `sous init`
+  installs the listed skills into `.agents/skills/` for a flow naming
+  `opencode`. A validation error for an unknown `kind` now lists the known
+  ones.
+- **GitHub Copilot CLI as an agent provider.** A flow entry names
+  `agent: { kind: copilot, model: <model> }` and the step runs through
+  `copilot --output-format json --allow-all-tools`, the prompt piped on
+  stdin, auto-update off, `resume:` continuing the Copilot session through
+  `--resume=<session>`. Its answer, its final `result` as the finished
+  signal and the tool calls its stream names land in the agent log and the
+  run record; a failed `result` is the answer the log shows. Copilot
+  reports no usage or cost, so its cost shows as unknown. `sous init`
+  installs the listed skills into `.agents/skills/` for a flow naming
+  `copilot`. A provider's command may now carry environment variables for
+  its process.
+
 ## 0.10.1
 
 ### Added

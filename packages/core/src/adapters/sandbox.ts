@@ -103,7 +103,7 @@ const readLogTail = async (path: string): Promise<string | undefined> => {
 };
 
 /** The one argument worth a line in the log, by the fields the common tools use. */
-const ARG_FIELDS = ["command", "file_path", "skill", "pattern", "query", "url", "description", "path", "prompt"];
+const ARG_FIELDS = ["command", "file_path", "skill", "pattern", "query", "url", "description", "path", "prompt", "id"];
 
 export const formatToolArgs = (input: Record<string, unknown>): string => {
   for (const field of ARG_FIELDS) {
@@ -227,6 +227,7 @@ export const createRunAgent =
       try {
         result = await exec(command.argv, {
           stdin: command.stdin,
+          ...(command.env !== undefined ? { env: command.env } : {}),
           onLine: stream.onLine,
           idleTimeoutMs: idleTimeoutSeconds * 1000,
           isFinished: () => stream.done,
