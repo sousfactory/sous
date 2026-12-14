@@ -59,8 +59,9 @@ describe("claude", () => {
     expect(claude.parseLine(result)).toEqual([
       { type: "result", text: "<result>{}</result>" },
       { type: "usage", usage: { inputTokens: 1200, outputTokens: 340, cacheCreationInputTokens: 50, cacheReadInputTokens: 9000 } },
+      { type: "done" },
     ]);
-    expect(claude.parseLine(JSON.stringify({ type: "result", subtype: "error_max_turns" }))).toEqual([]);
+    expect(claude.parseLine(JSON.stringify({ type: "result", subtype: "error_max_turns" }))).toEqual([{ type: "done" }]);
     expect(claude.parseLine('{"type":"user","message":{"content":[]}}')).toEqual([]);
     expect(claude.parseLine("plain text")).toEqual([]);
   });
@@ -71,6 +72,7 @@ describe("claude", () => {
       { type: "result", text: "ok" },
       { type: "usage", usage: { inputTokens: 10, outputTokens: 2, cacheCreationInputTokens: 0, cacheReadInputTokens: 0 } },
       { type: "cost", usd: 1.25 },
+      { type: "done" },
     ]);
     expect(claude.parseLine(JSON.stringify({ type: "result", result: "ok", usage })).some((e) => e.type === "cost")).toBe(false);
   });
@@ -95,19 +97,22 @@ describe("codex", () => {
     ]);
   });
 
-  it("reads the thread id, agent messages as text and result, commands as Bash calls, errors and usage", () => {
+  it("reads the thread id, agent messages as text and result, commands as Bash calls, errors, and usage and the finished signal on turn.completed", () => {
     expect(codex.parseLine(JSON.stringify({ type: "thread.started", thread_id: "t1" }))).toEqual([{ type: "session", id: "t1" }]);
     expect(codex.parseLine(JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "done" } }))).toEqual([
       { type: "text", text: "done" },
       { type: "result", text: "done" },
     ]);
+    // A turn may carry several messages: an agent message is never the finished signal.
     expect(codex.parseLine(JSON.stringify({ type: "item.started", item: { type: "command_execution", command: "cat skills/tdd/SKILL.md" } }))).toEqual([
       { type: "tool", call: { name: "Bash", input: { command: "cat skills/tdd/SKILL.md" } } },
     ]);
     expect(codex.parseLine(JSON.stringify({ type: "error", error: { message: "unsupported model" } }))).toEqual([{ type: "result", text: "unsupported model" }]);
     expect(codex.parseLine(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1000, cached_input_tokens: 400, output_tokens: 50 } }))).toEqual([
       { type: "usage", usage: { inputTokens: 600, outputTokens: 50, cacheCreationInputTokens: 0, cacheReadInputTokens: 400 } },
+      { type: "done" },
     ]);
+    expect(codex.parseLine(JSON.stringify({ type: "turn.completed" }))).toEqual([{ type: "done" }]);
     expect(codex.parseLine(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 1, output_tokens: 1 }, total_cost_usd: 3 })).some((e) => e.type === "cost")).toBe(false);
     expect(codex.parseLine(JSON.stringify({ type: "item.completed", item: { type: "reasoning" } }))).toEqual([]);
   });

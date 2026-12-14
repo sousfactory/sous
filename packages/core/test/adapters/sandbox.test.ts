@@ -6,6 +6,7 @@ import type { HostExec, HostExecOptions, HostExecResult } from "../../src/adapte
 import { logDir, logPath, withAttempt } from "../../src/adapters/logs.js";
 import {
   createOpenSandbox,
+  AGENT_FINISH_GRACE_MS,
   createRunAgent,
   createSandboxExec,
   formatToolArgs,
@@ -246,6 +247,50 @@ describe("createRunAgent", () => {
 
     expect(error).toBeInstanceOf(AgentProcessError);
     expect(error).toMatchObject({ message: "Agent idle for 1800 seconds: no output received", exitCode: 143, logPath: first, sessionId: "s1" });
+    expect(await readFile(first, "utf8")).not.toContain("stopped after its answer");
+  });
+
+  it("passes the finished hook and the grace period, the hook true once the provider said done", async () => {
+    let before: boolean | undefined;
+    let after: boolean | undefined;
+    const { exec, calls } = scripted((options) => {
+      options.onLine?.(init("s1"));
+      before = options.isFinished?.("");
+      options.onLine?.(resultLine(tagged(JSON.stringify(work))));
+      after = options.isFinished?.("");
+      return ok();
+    });
+    await createRunAgent({ exec, idleTimeoutSeconds: 60 })(request());
+    expect(calls[0]?.options).toMatchObject({ finishGraceMs: AGENT_FINISH_GRACE_MS });
+    expect(AGENT_FINISH_GRACE_MS).toBe(5000);
+    expect([before, after]).toEqual([false, true]);
+  });
+
+  it("returns the envelope of a call stopped after its answer as a success, whatever the stop's exit code, and logs the stop", async () => {
+    const stopped = scripted((options) => {
+      for (const line of [init("s1"), assistant("all committed"), resultLine(tagged(JSON.stringify(work)))]) options.onLine?.(line);
+      return { stdout: "", stderr: "", exitCode: 143, stoppedAfterFinish: true };
+    });
+    expect(await createRunAgent({ exec: stopped.exec, idleTimeoutSeconds: 60 })(request())).toMatchObject({ envelope: work, sessionId: "s1", stoppedAfterAnswer: true });
+    const log = await readFile(first, "utf8");
+    expect(log).toContain("all committed\nstopped after its answer\n");
+    expect(log).not.toContain("idle");
+  });
+
+  it("returns an envelope that arrived before an idle timeout as a success marked as stopped after its answer", async () => {
+    const idle = scripted((options) => {
+      for (const line of [init("s1"), assistant(tagged(JSON.stringify(work)))]) options.onLine?.(line);
+      return { stdout: "", stderr: "", exitCode: 143, timedOut: true };
+    });
+    expect(await createRunAgent({ exec: idle.exec, idleTimeoutSeconds: 1800 })(request())).toMatchObject({ envelope: work, stoppedAfterAnswer: true });
+    const log = await readFile(first, "utf8");
+    expect(log).toContain("stopped after its answer");
+    expect(log).not.toContain("Agent idle");
+  });
+
+  it("does not mark a call whose process exited by itself", async () => {
+    const { exec } = scripted(streaming([init("s1"), resultLine(tagged(JSON.stringify(work)))]));
+    expect(await createRunAgent({ exec, idleTimeoutSeconds: 60 })(request())).not.toHaveProperty("stoppedAfterAnswer");
   });
 
   it("maps a CLI that cannot start to AgentProcessError without an exit code", async () => {

@@ -21,8 +21,8 @@ export type UntilAborted = { untilAborted: true; onStart?: () => void };
  */
 export const untilAborted = (onStart?: () => void): UntilAborted => ({ untilAborted: true, ...(onStart !== undefined ? { onStart } : {}) });
 
-/** One scripted agent call: a result, an Error to throw, a function of the request (to flip other fakes as the "agent" works), or a call that waits for the abort. */
-export type AgentScript = AgentResult | Error | ((req: AgentRequest) => AgentResult) | UntilAborted;
+/** One scripted agent call: a result, an Error to throw, a function of the request (to flip other fakes as the "agent" works, or to hand it to a real runner), or a call that waits for the abort. */
+export type AgentScript = AgentResult | Error | ((req: AgentRequest) => AgentResult | Promise<AgentResult>) | UntilAborted;
 
 export type FakeSandboxOptions = {
   /** Scripted agent results, consumed in order. */

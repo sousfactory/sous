@@ -1,7 +1,9 @@
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { createHostExec } from "../../src/adapters/hostexec.js";
+import { createRunAgent } from "../../src/adapters/sandbox.js";
 import { AgentOutputError, AgentProcessError } from "../../src/exec/errors.js";
 import { runFlow } from "../../src/exec/executor.js";
 import { failedEvalSection, retryPrompt } from "../../src/exec/prompt.js";
@@ -139,6 +141,60 @@ describe("runFlow: agentic steps", () => {
     expect(sandbox.requests.map((r) => r.resumeSession)).toEqual([undefined, "f1"]);
     expect(session.scopes["1"]?.["fix"]).toMatchObject({ visits: 2, session: "f2" });
     expect(session.history.map((h) => h.next)).toEqual(["again", "fix", "done"]);
+  });
+});
+
+describe("runFlow: a call stopped after its answer", () => {
+  it("evaluates the envelope of a call stopped after its answer and records the stop on its end event, outcome ok; an unmarked call has no stopped field", async () => {
+    const sandbox = fakeSandbox({ agent: [{ ...agentResult("s1"), stoppedAfterAnswer: true }, agentResult("s2")] });
+    const ports = portsOf(sandbox);
+    const build = entryOf("build", "agent", { with: { task: "t" }, routes: [{ to: "again", when: "steps.build.visits < 2" }, { to: "done" }] });
+    const again = entryOf("again", "void", { routes: [{ to: "build" }] });
+
+    await runFlow(flowOf(build, again), sessionOf("build"), ports);
+
+    const ends = ports.events.of("iteration.agent.end");
+    expect(ends[0]).toMatchObject({ outcome: "ok", stopped: "after-answer", sessionId: "s1" });
+    expect(ends[1]).toMatchObject({ outcome: "ok", sessionId: "s2" });
+    expect(ends[1]).not.toHaveProperty("stopped");
+    expect(ports.events.of("iteration.eval.start")).toHaveLength(2);
+    expect(ports.events.of("output")[0]).toMatchObject({ sessionId: "s1", eval: { ok: true } });
+  });
+});
+
+describe("runFlow: the repro of an agent that answers and hangs (sousfactory/sous#3)", () => {
+  it("stops a real claude process that keeps running after its result line once the grace period passes, and its eval judges the envelope", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "sous-hang-"));
+    try {
+      const bin = join(dir, "bin");
+      await mkdir(bin);
+      const envelopeJson = JSON.stringify({ summary: "x", commits: [], output: { ok: true, log: "judged" } });
+      const lines = [
+        JSON.stringify({ type: "system", subtype: "init", session_id: "s1" }),
+        JSON.stringify({ type: "assistant", message: { content: [{ type: "text", text: "all committed" }] } }),
+        JSON.stringify({ type: "result", subtype: "success", session_id: "s1", result: `<result>${envelopeJson}</result>` }),
+      ];
+      // The report's fake claude: answers, then stays alive like a CLI waiting on its background subagents.
+      await writeFile(join(bin, "claude"), ["#!/bin/sh", "cat >/dev/null", ...lines.map((l) => `echo '${l}'`), "sleep 600", ""].join("\n"));
+      await chmod(join(bin, "claude"), 0o755);
+      const exec = createHostExec({ cwd: dir, env: { ...process.env, PATH: `${bin}:${process.env["PATH"] ?? ""}` } });
+      const runAgent = createRunAgent({ exec, idleTimeoutSeconds: 60, finishGraceMs: 300 });
+      const sandbox = fakeSandbox({ agent: [(req) => runAgent(req)] });
+      const ports = portsOf(sandbox, { logsDir: join(dir, "logs") });
+
+      const started = Date.now();
+      const { session, next } = await visit(entryOf("build", "agent", { with: { task: "t" } }), undefined, ports);
+
+      expect(Date.now() - started).toBeLessThan(10_000);
+      expect(next).toBe("done");
+      expect(session.scopes["1"]?.["build"]).toMatchObject({ ok: true, log: "judged", session: "s1" });
+      expect(ports.events.of("iteration.agent.end")).toEqual([expect.objectContaining({ outcome: "ok", stopped: "after-answer" })]);
+      expect(ports.events.of("output")[0]).toMatchObject({ iteration: 1, eval: { ok: true, logTail: "judged" } });
+      const agentLog = await readFile(ports.events.of("iteration.agent.end")[0]?.logPath ?? "", "utf8");
+      expect(agentLog).toContain("all committed\nstopped after its answer\n");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

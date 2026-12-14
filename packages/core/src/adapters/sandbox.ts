@@ -11,6 +11,12 @@
  * a CLI that is not installed) becomes `AgentProcessError` with the exit
  * code and the log tail.
  *
+ * A provider's finished signal (`done`) gives the process
+ * `AGENT_FINISH_GRACE_MS` to exit by itself; then its group is stopped and
+ * the call succeeds whatever exit code the stop produced, marked
+ * `stoppedAfterAnswer`. An idle timeout after a parseable envelope arrived
+ * succeeds the same way; one without stays a process failure.
+ *
  * The abort signal goes to the host exec; once it fires, `runAgent` and
  * `exec` reject only with `InterruptedError`, never with an
  * `AgentProcessError` or a failed result.
@@ -131,6 +137,7 @@ const collect = (provider: Provider, log: { line: (text: string) => void }) => {
   let sessionId: string | undefined;
   let usage: TokenUsage | undefined;
   let costUsd: number | undefined;
+  let done = false;
   const tools: ToolCall[] = [];
   return {
     onLine: (line: string): void => {
@@ -142,6 +149,7 @@ const collect = (provider: Provider, log: { line: (text: string) => void }) => {
         else if (event.type === "session") sessionId = event.id;
         else if (event.type === "usage") usage = event.usage;
         else if (event.type === "cost") costUsd = event.usd;
+        else if (event.type === "done") done = true;
         else {
           tools.push(event.call);
           log.line(`${event.call.name}(${formatToolArgs(event.call.input)})`);
@@ -162,16 +170,32 @@ const collect = (provider: Provider, log: { line: (text: string) => void }) => {
     get costUsd() {
       return costUsd;
     },
+    /** The provider said the answer is complete. */
+    get done() {
+      return done;
+    },
     tools,
   };
 };
 
-export type RunAgentDeps = { exec: HostExec; idleTimeoutSeconds: number; signal?: AbortSignal };
+/** How long an agent process may take to exit by itself once its stream said the answer is complete. */
+export const AGENT_FINISH_GRACE_MS = 5000;
 
-type Call = { output: string; sessionId: string | undefined; usage: TokenUsage | undefined; costUsd: number | undefined; tools: ToolCall[] };
+/** The agent log's line for a call whose process sous stopped after its answer. */
+export const STOPPED_AFTER_ANSWER = "stopped after its answer";
+
+export type RunAgentDeps = {
+  exec: HostExec;
+  idleTimeoutSeconds: number;
+  signal?: AbortSignal;
+  /** `AGENT_FINISH_GRACE_MS` unless given; not a setting, a test shortens it. */
+  finishGraceMs?: number;
+};
+
+type Call = { output: string; sessionId: string | undefined; usage: TokenUsage | undefined; costUsd: number | undefined; tools: ToolCall[]; stopped: boolean };
 
 export const createRunAgent =
-  ({ exec, idleTimeoutSeconds, signal }: RunAgentDeps) =>
+  ({ exec, idleTimeoutSeconds, signal, finishGraceMs = AGENT_FINISH_GRACE_MS }: RunAgentDeps) =>
   async (req: AgentRequest): Promise<AgentResult> => {
     const provider = selectAgent(req.agent);
     await mkdir(dirname(req.logPath), { recursive: true });
@@ -195,7 +219,13 @@ export const createRunAgent =
       };
       let result: HostExecResult;
       try {
-        result = await exec(command.argv, { stdin: command.stdin, onLine: stream.onLine, idleTimeoutMs: idleTimeoutSeconds * 1000 });
+        result = await exec(command.argv, {
+          stdin: command.stdin,
+          onLine: stream.onLine,
+          idleTimeoutMs: idleTimeoutSeconds * 1000,
+          isFinished: () => stream.done,
+          finishGraceMs,
+        });
       } catch (error) {
         if (signal?.aborted === true) {
           await log.close();
@@ -203,13 +233,22 @@ export const createRunAgent =
         }
         return fail(error instanceof Error ? error.message : String(error));
       }
-      if (result.timedOut === true) return fail(`Agent idle for ${idleTimeoutSeconds} seconds: no output received`, result.exitCode);
+      const succeed = async (stopped: boolean): Promise<Call> => {
+        if (stopped) log.line(STOPPED_AFTER_ANSWER);
+        await log.close();
+        return { output: stream.output(), sessionId: stream.sessionId ?? resumeSession, usage: stream.usage, costUsd: stream.costUsd, tools: stream.tools, stopped };
+      };
+      // sous stopped it: the exit code is the stop's, not the agent's.
+      if (result.stoppedAfterFinish === true) return succeed(true);
+      if (result.timedOut === true) {
+        if (parseEnvelope(stream.output(), req.outputSchema).ok) return succeed(true);
+        return fail(`Agent idle for ${idleTimeoutSeconds} seconds: no output received`, result.exitCode);
+      }
       if (result.exitCode !== 0) {
         const detail = result.stderr.trim() || stream.result?.trim() || result.stdout.split("\n").filter((l) => l.trim() !== "").slice(-AGENT_LOG_TAIL_LINES).join("\n");
         return fail(`${provider.name} exited with code ${result.exitCode}:\n${detail}`, result.exitCode);
       }
-      await log.close();
-      return { output: stream.output(), sessionId: stream.sessionId ?? resumeSession, usage: stream.usage, costUsd: stream.costUsd, tools: stream.tools };
+      return succeed(false);
     };
 
     let path = req.logPath;
@@ -237,6 +276,7 @@ export const createRunAgent =
       ...(costUsd !== undefined ? { costUsd } : {}),
       logPath: path,
       toolCalls: tools,
+      ...(run.stopped ? { stoppedAfterAnswer: true as const } : {}),
     };
   };
 

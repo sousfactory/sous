@@ -19,6 +19,15 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Fixed
 
+- **An agent that stays alive after its final answer no longer costs the
+  idle timeout and skips the eval.** Once Claude's `result` line or
+  Codex's `turn.completed` arrives, the process gets five seconds to exit
+  and is then stopped; the call succeeds and the step's eval runs. An
+  idle timeout after a complete envelope also returns that envelope. The
+  `iteration.agent.end` event of such a call carries `stopped:
+  "after-answer"` and its log the line "stopped after its answer".
+  Reported as sousfactory/sous#3.
+
 - **Starter test: the `ctx.skillsDir` check reads the starter's own files
   only.** It walked everything under `.sous/`, so in a project an old run
   log under `logs/` that quoted the placeholder failed `npm test` in

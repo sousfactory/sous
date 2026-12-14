@@ -27,7 +27,9 @@ export type StreamEvent =
   | { type: "tool"; call: ToolCall }
   | { type: "usage"; usage: TokenUsage }
   /** The call's cost in US dollars as the CLI reports it; a CLI that reports none never emits it. */
-  | { type: "cost"; usd: number };
+  | { type: "cost"; usd: number }
+  /** The agent's answer is complete and nothing more will follow; the process may still be alive. A CLI without such a line never emits it. */
+  | { type: "done" };
 
 export type Provider = {
   /** The agent's name in error messages: `claude exited with code 1`. */

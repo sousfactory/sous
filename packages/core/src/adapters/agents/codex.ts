@@ -3,7 +3,8 @@
  * carries the session id (a thread to Codex), a completed `agent_message`
  * item the prose, a started `command_execution` item the command it runs
  * (Codex has no read tool; a `cat` is a Bash call in the agent log), and
- * `turn.completed` the usage. A resume is the `resume` subcommand, not a
+ * `turn.completed` the usage and the finished signal (`done`; never an
+ * `agent_message`, a turn may carry several). A resume is the `resume` subcommand, not a
  * flag.
  */
 import type { TokenUsage } from "../../session/events.js";
@@ -51,7 +52,7 @@ export const codex: Provider = {
     }
     if (obj["type"] === "turn.completed") {
       const usage = usageOf(obj["usage"]);
-      return usage !== undefined ? [{ type: "usage", usage }] : [];
+      return [...(usage !== undefined ? [{ type: "usage", usage } as const] : []), { type: "done" }];
     }
     return [];
   },

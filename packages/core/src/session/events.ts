@@ -81,6 +81,8 @@ export type AgentEndEvent = Base & {
   /** In US dollars, as the agent CLI reported it; absent, never `0`, when it reported none. Absent in older logs. */
   costUsd?: number;
   logPath?: string;
+  /** The process did not exit by itself: sous stopped it after its answer; the outcome is `ok`. Absent in older logs and on a clean exit. */
+  stopped?: "after-answer";
 };
 
 /** Appended before the `prepare` call, so a crash during it leaves it in the log. */

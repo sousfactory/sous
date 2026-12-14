@@ -40,6 +40,11 @@ export type AgentResult = {
   logPath?: string;
   /** In order, the invalid-output retry's included. */
   toolCalls?: ToolCall[];
+  /**
+   * The process of the call that produced the envelope did not exit by
+   * itself: sous stopped it after its answer was complete. Absent otherwise.
+   */
+  stoppedAfterAnswer?: true;
 };
 
 export type Sandbox = {

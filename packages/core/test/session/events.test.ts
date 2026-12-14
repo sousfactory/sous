@@ -21,6 +21,7 @@ export const everyEvent = (): Event[] => [
     usage: { inputTokens: 1, outputTokens: 2, cacheCreationInputTokens: 3, cacheReadInputTokens: 4 },
     costUsd: 0.42,
     logPath: "/logs/build-1.log",
+    stopped: "after-answer",
   },
   { type: "iteration.eval.start", at, spanId: "r1-1", n: 1 },
   { type: "iteration.eval.end", at, spanId: "r1-1", n: 1, ok: true },

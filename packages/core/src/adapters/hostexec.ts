@@ -20,8 +20,25 @@ export type HostExecOptions = {
   env?: Record<string, string>;
   /** The command is terminated once it has printed nothing for this long; the result then says `timedOut`. */
   idleTimeoutMs?: number;
+  /**
+   * Asked after every stdout line passed to `onLine`: true once the stream is
+   * finished. The idle timer then gives way to `finishGraceMs`; a command
+   * still running when that has passed is terminated and the result says
+   * `stoppedAfterFinish`.
+   */
+  isFinished?: (line: string) => boolean;
+  /** How long a finished command may take to exit by itself; without it, `isFinished` is never asked. */
+  finishGraceMs?: number;
 };
-export type HostExecResult = { stdout: string; stderr: string; exitCode: number; timedOut?: true };
+export type HostExecResult = {
+  stdout: string;
+  stderr: string;
+  /** Of the terminated process when `timedOut` or `stoppedAfterFinish`. */
+  exitCode: number;
+  timedOut?: true;
+  /** The stream had finished and the command did not exit within the grace period; sous terminated it. */
+  stoppedAfterFinish?: true;
+};
 /** A string runs through `sh -c`; an argv runs the executable directly, no shell, no quoting. */
 export type HostExec = (command: string | readonly string[], options?: HostExecOptions) => Promise<HostExecResult>;
 
@@ -84,9 +101,11 @@ export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS
       if (options.stdin !== undefined) proc.stdin?.end(options.stdin);
 
       let timedOut = false;
+      let finished = false;
+      let stoppedAfterFinish = false;
       let idle: NodeJS.Timeout | undefined;
       const touch = () => {
-        if (options.idleTimeoutMs === undefined) return;
+        if (options.idleTimeoutMs === undefined || finished) return;
         clearTimeout(idle);
         idle = setTimeout(() => {
           timedOut = true;
@@ -94,6 +113,16 @@ export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS
         }, options.idleTimeoutMs);
       };
       touch();
+      const { isFinished, finishGraceMs } = options;
+      const finish = () => {
+        if (finished || finishGraceMs === undefined) return;
+        finished = true;
+        clearTimeout(idle);
+        idle = setTimeout(() => {
+          stoppedAfterFinish = true;
+          terminate(proc);
+        }, finishGraceMs);
+      };
 
       const stdout = boundedTail(options.onLine !== undefined ? maxTailChars : Infinity, options.onLine !== undefined ? "\n" : "");
       const stderr = boundedTail(options.onLine !== undefined ? maxTailChars : Infinity, "");
@@ -103,6 +132,7 @@ export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS
           touch();
           stdout.push(line);
           onLine(line);
+          if (isFinished?.(line) === true) finish();
         });
       } else {
         proc.stdout?.on("data", (chunk: Buffer) => {
@@ -126,7 +156,7 @@ export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS
         clearTimeout(idle);
         running.delete(proc);
         if (signal?.aborted) reject(signal.reason);
-        else resolve({ stdout: stdout.toString(), stderr: stderr.toString(), exitCode: exitCodeOf(code, exitSignal), ...(timedOut ? { timedOut: true } : {}) });
+        else resolve({ stdout: stdout.toString(), stderr: stderr.toString(), exitCode: exitCodeOf(code, exitSignal), ...(timedOut ? { timedOut: true } : {}), ...(stoppedAfterFinish ? { stoppedAfterFinish: true } : {}) });
       });
     });
 };

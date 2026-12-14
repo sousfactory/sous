@@ -4,7 +4,7 @@
  * text and `tool_use` blocks with their full input (the agent log prints
  * one line per call, `Skill(<name>)` included), and the final `result` the answer
  * with the token usage and the dollar cost of the call (`total_cost_usd`,
- * the CLI's own figure).
+ * the CLI's own figure); it is also the finished signal (`done`).
  */
 import type { ToolCall } from "../../ports/sandbox.js";
 import type { TokenUsage } from "../../session/events.js";
@@ -64,6 +64,7 @@ export const claude: Provider = {
         ...(typeof obj["result"] === "string" ? [{ type: "result", text: obj["result"] } as const] : []),
         ...(usage !== undefined ? [{ type: "usage", usage } as const] : []),
         ...(typeof cost === "number" && Number.isFinite(cost) ? [{ type: "cost", usd: cost } as const] : []),
+        { type: "done" },
       ];
     }
     return [];

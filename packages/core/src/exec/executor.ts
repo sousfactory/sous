@@ -296,7 +296,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
       return { envelope, ...(error.sessionId !== undefined ? { sessionId: error.sessionId } : {}), res: { ok: false, log: failureLog }, failed: true };
     }
 
-    const { envelope, sessionId, usage, costUsd, logPath: path } = result;
+    const { envelope, sessionId, usage, costUsd, logPath: path, stoppedAfterAnswer } = result;
     await emit({
       type: "iteration.agent.end",
       spanId,
@@ -307,6 +307,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
       ...(usage !== undefined ? { usage } : {}),
       ...(costUsd !== undefined ? { costUsd } : {}),
       ...(path !== undefined ? { logPath: path } : {}),
+      ...(stoppedAfterAnswer === true ? { stopped: "after-answer" as const } : {}),
     });
     await afterAgentCall(entry.id, key, sessionId, costUsd);
     const res = await evaluate(step, inputs, n, envelope, prepared);

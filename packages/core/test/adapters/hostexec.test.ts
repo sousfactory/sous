@@ -63,6 +63,31 @@ describe("host exec", () => {
     expect(chatty).toEqual({ stdout: "1\n2\n3\n4", stderr: "", exitCode: 0 });
   });
 
+  it("stops a command still running a grace period after its stream finished, its background children included, and says so", async () => {
+    const exec = createHostExec({ cwd: dir, env: process.env });
+    let grandchild: number | undefined;
+    // An agent CLI that answers, then waits on a subagent it started.
+    const started = Date.now();
+    const result = await exec("sleep 30 & echo $!; echo done; wait", {
+      onLine: (line) => {
+        if (line !== "done") grandchild = Number(line);
+      },
+      isFinished: (line) => line === "done",
+      finishGraceMs: 200,
+      idleTimeoutMs: 20_000,
+    });
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(result).toMatchObject({ stdout: expect.stringContaining("done"), stoppedAfterFinish: true });
+    expect(result.timedOut).toBeUndefined();
+    await until(() => !alive(grandchild ?? 0));
+  });
+
+  it("leaves a finished command that exits by itself within the grace period alone: its own exit code, no mark", async () => {
+    const exec = createHostExec({ cwd: dir, env: process.env });
+    const result = await exec("echo done; sleep 0.05; exit 2", { onLine: () => undefined, isFinished: (line) => line === "done", finishGraceMs: 2000, idleTimeoutMs: 20_000 });
+    expect(result).toEqual({ stdout: "done", stderr: "", exitCode: 2 });
+  });
+
   it("terminates the whole process group of a command in flight on abort, the agent's own children included", async () => {
     const controller = new AbortController();
     const exec = createHostExec({ cwd: dir, env: process.env, signal: controller.signal });

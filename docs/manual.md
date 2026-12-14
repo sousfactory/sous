@@ -663,7 +663,14 @@ worktree before `merge` and a crashed `merge` can be rerun. A command that
 cannot start because its working directory is gone says so in its error.
 An agent call that prints
 nothing for `idleTimeoutSeconds` is terminated and counts as a failed
-process. Every agent call logs to
+process, unless a complete `<result>` envelope had already arrived: then
+the envelope is judged by the step's eval like any other. A provider's
+stream also says when the answer is finished (Claude's `result` line,
+Codex's `turn.completed`); the process then gets five seconds to exit by
+itself and is stopped after that, and the call succeeds whatever exit
+code the stop produced. Such a call ends with outcome `ok` and `stopped:
+"after-answer"` on its `iteration.agent.end` event, and its log with the
+line "stopped after its answer". Every agent call logs to
 `<logsDir>/<issue>/<spanId>-<scope>-<step>-<n>.log`: the agent's prose and
 one line per tool call, not the raw stream; the event log records the path.
 
