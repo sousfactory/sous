@@ -4,6 +4,7 @@
  * long run; anything else throws with stderr.
  */
 import { byId, IssueNotFoundError, KIND_LABEL, kindOfLabels, matchesList, QUALIFIED_REF, stateLabels, swapStateLabel, type Tracker, type Issue } from "../ports/tracker.js";
+import { silentLogger, type Logger } from "../ports/logger.js";
 import { exec as defaultExec, ExecError, must, type Exec } from "./exec.js";
 
 export type GitHubOptions = {
@@ -23,7 +24,10 @@ export type GitHubOptions = {
   /** Backoff before retry `attempt` (1-based), in ms. */
   backoffMs?: (attempt: number) => number;
   sleep?: (ms: number) => Promise<void>;
+  /** The retry line; the logger's `warn` unless given, `console.warn` without a logger. */
   warn?: (message: string) => void;
+  /** Each request at `debug`, by its verb and issue (`gh issue view 83`). */
+  log?: Logger;
 };
 
 const TRANSIENT = /HTTP 5\d\d|timeout|timed out|TLS|connection reset|EOF|rate limit|ECONNRESET|ENOTFOUND|EAI_AGAIN/i;
@@ -59,6 +63,27 @@ type RawIssue = {
   state?: string;
 };
 
+/** Flags of `gh api` that take a value; anything else starting with `-` stands alone. */
+const API_VALUE_FLAGS = new Set(["--method", "-X", "--jq", "-q", "-f", "-F", "--field", "--raw-field", "-H", "--header", "--input", "--template", "-t"]);
+
+/**
+ * A request as its diagnostic line names it: the verb and the issue.
+ * `gh issue view 83`, `gh label create sous:running`; an api call by its
+ * method and path, `gh api POST repos/acme/web/issues/83/sub_issues`.
+ */
+export const requestLine = (args: readonly string[]): string => {
+  if (args[0] !== "api") return `gh ${args.slice(0, 3).join(" ")}`;
+  let method = "GET";
+  let path = "";
+  for (let i = 1; i < args.length; i++) {
+    const arg = args[i] ?? "";
+    if (arg === "--method" || arg === "-X") method = args[++i] ?? method;
+    else if (API_VALUE_FLAGS.has(arg)) i++;
+    else if (!arg.startsWith("-") && path === "") path = arg;
+  }
+  return `gh api ${method} ${path}`;
+};
+
 /** GitHub ids are the issue numbers; `#96` is how GitHub itself links them. */
 export const toIssue = (raw: RawIssue): Issue => {
   const labels = (raw.labels ?? []).map((l) => l.name);
@@ -81,7 +106,8 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
     retries = 3,
     backoffMs = (attempt) => attempt * 2000,
     sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    warn = (message) => console.warn(message),
+    log = silentLogger,
+    warn = (message) => (options.log ?? console).warn(message),
   } = options;
   const execOptions = options.cwd !== undefined ? { cwd: options.cwd } : {};
 
@@ -97,6 +123,7 @@ export const createGitHubTracker = (options: GitHubOptions): Tracker => {
 
   const ghResult = async (command: readonly string[], own = false) => {
     const args = addressed(command, own);
+    log.debug(requestLine(args));
     for (let attempt = 1; ; attempt++) {
       const result = await exec("gh", args, execOptions);
       if (result.code === 0 || attempt > retries || !isTransient(result.stderr)) return result;

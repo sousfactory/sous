@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
 import { createBeadsTracker, labelsOf } from "../../src/adapters/beads.js";
+import { fakeLogger } from "../fakes/logger.js";
 
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr: string): ExecResult => ({ code: 1, stdout: "", stderr });
@@ -245,5 +246,17 @@ describe("beads adapter", () => {
     const { beads } = bdOf({}, () => fail("connection refused"));
     await expect(beads.getIssue(A)).rejects.toThrow(/bd show proj-a\.1 failed \(exit 1\): connection refused/);
     expect(isIssueNotFound(await beads.getIssue(A).catch((e: unknown) => e))).toBe(false);
+  });
+});
+
+describe("beads tracker logging", () => {
+  it("logs one debug line per bd request, naming the verb and the issue, leaving global flags out", async () => {
+    const log = fakeLogger();
+    const exec: Exec = async (command) => (command === "git" ? ok("Ada\n") : ok(JSON.stringify([bead(A)])));
+    const beads = createBeadsTracker({ dir: "/runs", cwd: "/repo", exec, log });
+    await beads.getIssue(A);
+    expect(log.all).toEqual([["debug", `bd show ${A}`]]);
+    await beads.claim(A, { branch: "feature/a" });
+    expect(log.all.slice(1)).toEqual([["debug", `bd update ${A}`]]);
   });
 });

@@ -14,6 +14,7 @@ import { createSession } from "../../src/session/update.js";
 import { fixture } from "../helpers.js";
 import { fakeEventLog, type FakeEventLog } from "./eventlog.js";
 import { fakeGit, type FakeGit } from "./git.js";
+import { silentLog } from "./logger.js";
 import { fakeTracker, issue, type FakeTracker } from "./tracker.js";
 import { agentResult, envelope, fakeSandbox, type FakeSandbox } from "./sandbox.js";
 
@@ -55,7 +56,6 @@ export const fakeClock = (): (() => Date) => {
   return () => new Date(Date.UTC(2026, 9, 2, 9, 0, tick++));
 };
 
-export const silentLog = { info: () => undefined, warn: () => undefined };
 
 /** An agent answer whose eval (fixture `agent`) passes or fails with `log`. */
 export const answer = (sessionId: string, ok = true, log?: string, commits: string[] = [`c-${sessionId}`]) =>

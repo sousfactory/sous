@@ -11,6 +11,7 @@ import { createLocalTracker } from "./adapters/local-issues.js";
 import { requiredTracker, SETTINGS_FILE, trackerProblems, type Settings } from "./config/settings.js";
 import { SousError } from "./exec/errors.js";
 import { importDefault } from "./exec/executor.js";
+import type { Logger } from "./ports/logger.js";
 import { TRACKER_METHODS, type Tracker } from "./ports/tracker.js";
 
 export const BUILTIN_TRACKERS = ["github", "beads", "local"] as const;
@@ -39,16 +40,19 @@ export const missingTrackerMethods = (value: unknown): string[] => {
 /**
  * The tracker the `tracker:` block names. A missing block or location is
  * refused here too, for a caller that did not come through `parseSettings`.
+ * `log` reaches the built-in trackers that act through a CLI (GitHub,
+ * beads), which log each request at `debug`; a tracker module builds its own.
  */
-export const loadTracker = async (settings: Pick<Settings, "tracker">, place: TrackerPlace): Promise<Tracker> => {
+export const loadTracker = async (settings: Pick<Settings, "tracker">, place: TrackerPlace, log?: Logger): Promise<Tracker> => {
   const file = join(place.root, SETTINGS_FILE);
   const block = requiredTracker(settings, file);
   const problems = trackerProblems(block);
   if (problems.length > 0) throw new SousError(`${file}: ${problems.join("; ")}`);
   const { type, labels: labelPrefix } = block;
   const env: TrackerEnv = { ...place, labelPrefix };
-  if (type === "github") return createGitHubTracker({ repo: String(block.repo), cwd: env.repoRoot, labelPrefix });
-  if (type === "beads") return createBeadsTracker({ dir: env.runsDir, cwd: env.repoRoot, labelPrefix });
+  const logged = log !== undefined ? { log } : {};
+  if (type === "github") return createGitHubTracker({ repo: String(block.repo), cwd: env.repoRoot, labelPrefix, ...logged });
+  if (type === "beads") return createBeadsTracker({ dir: env.runsDir, cwd: env.repoRoot, labelPrefix, ...logged });
   if (type === "local") return createLocalTracker({ dir: resolve(env.root, String(block.dir)), labelPrefix });
   const module = trackerModulePath(env.root, type);
   if (!existsSync(module)) throw new SousError(`tracker: ${module} does not exist; name a built-in (${BUILTIN_TRACKERS.join(", ")}) or a module path relative to ${env.root}`);

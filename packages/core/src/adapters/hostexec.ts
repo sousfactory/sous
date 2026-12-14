@@ -10,6 +10,7 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { constants } from "node:os";
 import { createInterface } from "node:readline";
+import { silentLogger, type Logger } from "../ports/logger.js";
 
 export type HostExecOptions = {
   /** Called with every stdout line as it arrives; the stdout kept for the result is then a bounded tail. */
@@ -80,9 +81,11 @@ export type HostExecDeps = {
   /** Aborting it terminates every command still running and rejects them, and any later one, with its reason. */
   signal?: AbortSignal;
   maxTailChars?: number;
+  /** Each command at `trace`, with its working directory. */
+  log?: Logger;
 };
 
-export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS }: HostExecDeps): HostExec => {
+export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS, log = silentLogger }: HostExecDeps): HostExec => {
   const running = new Set<ChildProcess>();
   signal?.addEventListener("abort", () => running.forEach(terminate), { once: true });
 
@@ -91,6 +94,7 @@ export const createHostExec = ({ cwd, env, signal, maxTailChars = MAX_TAIL_CHARS
       if (signal?.aborted) return reject(signal.reason);
       const [file, args] = typeof command === "string" ? ["sh", ["-c", command]] : [command[0] ?? "", command.slice(1)];
       const workdir = options.cwd ?? cwd;
+      log.trace(`exec ${typeof command === "string" ? command : command.join(" ")} (in ${workdir})`);
       const proc = spawn(file, args, {
         cwd: workdir,
         env: { ...env, ...options.env },

@@ -5,6 +5,7 @@ import { exec } from "../../src/adapters/exec.js";
 import { createGit, worktreeList } from "../../src/adapters/git.js";
 import type { Git } from "../../src/ports/git.js";
 import { tempRepo, type TempRepo } from "../helpers/repo.js";
+import { fakeLogger } from "../fakes/logger.js";
 
 describe("git adapter (real repository)", () => {
   let repo: TempRepo;
@@ -263,5 +264,15 @@ describe("git adapter (real repository)", () => {
     expect(await repo.git(["worktree", "list", "--porcelain"])).not.toContain(wt);
     await git.removeWorktree(main, wt);
     await git.deleteBranch(main, "feature/1-x");
+  });
+});
+
+describe("git adapter logging", () => {
+  it("logs one trace line per git command, naming the arguments and the working directory, and nothing at other levels", async () => {
+    const log = fakeLogger();
+    const fakeExec = async () => ({ code: 0, stdout: "main\n", stderr: "" });
+    const git = createGit(fakeExec, { log });
+    expect(await git.currentBranch("/repo")).toBe("main");
+    expect(log.all).toEqual([["trace", "git rev-parse --abbrev-ref HEAD (in /repo)"]]);
   });
 });

@@ -674,7 +674,53 @@ line "stopped after its answer". Every agent call logs to
 `<logsDir>/<issue>/<spanId>-<scope>-<step>-<n>.log`: the agent's prose and
 one line per tool call, not the raw stream; the event log records the path.
 
-### 8.4 Skills
+### 8.4 Log levels
+
+`sous run <issue> --log <level>` chooses how much the run prints while it
+proceeds. The levels, from least to most:
+
+| Level | Shows |
+| --- | --- |
+| `error` | a run that crashed: `crashed in <step>: <error>` |
+| `warn` (also `quiet`) | the above, a run that blocked (`blocked in <step> after <duration>, <cost>`) or was interrupted (`interrupted in <step>`), and an agent call whose output did not validate or whose process failed |
+| `info` (the default) | the above, `starting` or `resuming` the issue at a step in its worktree, the spec source, `<step>: start` per step, `<step> -> <next> (<duration>, <cost>)` per transition, `done in <duration>, <cost>`, and the final line naming the outcome |
+| `debug` | the above, the run start (flow, sha, pid, host, spec source, resume point), each `prepare` verdict, each iteration's start (agent, model, resumed) and end (commits, cost, stopped after its answer), each eval verdict, and each envelope summary with the eval's log tail when it failed; from the adapters, each tracker request by its verb and issue (`gh issue view 83`, `gh api POST repos/acme/web/issues/83/sub_issues`, `bd update bd-a3f8`) and each agent process before it starts (`agent claude <model>`, with `, resuming session <id>` when it resumes one) |
+| `trace` | the above, and from the adapters each git command (`git rev-parse HEAD (in <dir>)`), each host command an eval, a shell step or the agent runs (`exec <command> (in <dir>)`), and each line the agent writes to its log as it is written |
+
+Without `--log`, the `SOUS_LOG` environment variable sets the level, and
+without that it is `info`. An unknown name in either is refused with the
+usage line and the known names. A home repository's `sous run name#issue
+--log <level>` passes the flag on to the engine it starts. A transition
+of a step that ran no agent (merge, sync) carries the step's summary:
+`merge -> done (12 s): squashed 3 commits as a1b2c3d, pushed main to
+origin`. A duration is whole seconds under a minute and whole minutes
+from there; the cost is left out when the step reported none, and ends
+in `+` when an agent call reported no cost.
+
+Every line starts with the local date and time and a space
+(`2026-12-14T14:02:31 implement: start`). `error` and `warn` lines go to
+stderr, the rest to stdout, so `sous run 83 >progress.log` still shows
+on the terminal what went wrong. A refusal (usage, validation, unknown
+flow, lock held, engine range, restart cancelled) is the command's
+answer and goes to stderr as it is, without a stamp.
+
+The lines about a run's moments are rendered from its events
+(`runs/<issue>/events.jsonl`) by one renderer: the event is the record,
+the line a view of it, so a moment is never described twice and a
+moment that should be shown gets an event first. `sous status` and the
+viewer read the same events.
+
+The `debug` and `trace` lines from the adapters are diagnostics, not
+moments: each adapter that starts a process logs it at its one choke
+point (the git command helper, the host exec, each tracker's request
+helper, the agent runner), never where it is called. The event log, the
+agent log files and the local issue tracker only write files and log
+nothing. `sous watch` hands its level to the trackers it polls, so
+`sous watch --log debug` shows each tracker request; of a run it
+starts it shows the lines rendered from the run's events, not the
+run's adapter lines, which only `sous run` in a terminal prints.
+
+### 8.5 Skills
 
 Prompts reach a skill the way its author wrote it: "call the Skill tool
 with "tdd"", which finds the copy `sous init` installed into the agent's
@@ -1052,7 +1098,7 @@ changes nothing). Everything else on the tracker, such as the
 
 ```
 sous init [--starter <name|dir>] [--force] [--no-install] [<path>]  # copy a starter into .sous/ (of <path>), npm install, install the skills skills/INSTALL lists, print the checklist; --starter: default (bundled, without the flag), minimal (bundled) or a folder; --no-install: definitions only
-sous run <issue | name#issue> [--flow <name>] [--restart]  # validate, then start or continue; <issue> is the tracker's id (96, #96, a bead id), passed on as typed but for one leading #; name#issue, in a home repository (repos:) only: that entry's tracker alone
+sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]  # validate, then start or continue; <issue> is the tracker's id (96, #96, a bead id), passed on as typed but for one leading #; name#issue, in a home repository (repos:) only: that entry's tracker alone; --log: quiet, error, warn, info, debug or trace, SOUS_LOG without it, info without that (8.4)
 sous status [<issue>] [--json]        # the factory overview, or one issue's session facts and timeline; --json: the same as one JSON document
 sous issue view <issue> [--json]      # ref, title, state, kind, labels, parent, children, open blockers, comments, body; --json: the same as one object
 sous issue create --title <t> --kind feature|task|bug [--body-file <f>] [--repo <name>]  # a new issue; prints its ref
@@ -1062,7 +1108,7 @@ sous issue label <issue> [--add <l>]... [--remove <l>]...  # add and remove labe
 sous issue ready <issue>              # set <labels>:ready, for sous watch to pick up
 sous graph <flow>                     # Mermaid diagram from the YAML
 sous validate                         # sous.yaml, every flow and step, the tracker module
-sous watch [--once] [--interval s]    # start ready issues unattended, one run per repository at a time (how-tos 20, 21)
+sous watch [--once] [--interval s] [--log <level>]  # start ready issues unattended, one run per repository at a time, showing each run's progress (how-tos 20, 21)
 sous ui [--port n]                    # the run viewer on 127.0.0.1:4680, or the uiPort of sous.yaml; every listed repository's runs over repos: (how-to 21)
 ```
 
@@ -1574,13 +1620,31 @@ repositories runs the same lookup over each of them, for `sous watch`
 and, without the ready label, for `sous run <issue>` typed there
 ([how-to 21](#21-multi-repo-setup)).
 
-**What it says.** One line per action: started, rerun, a push a run
-reported, a run that exited with an error, an issue skipped and why. A
-skipped issue (an open blocker, no or several accepting flows, a live
+**What it says.** `sous watch --log <level>` takes the levels of `sous
+run` ([8.4 Log levels](#84-log-levels)), `SOUS_LOG` without the flag and
+`info` without either, and stamps and splits its lines the same way. For
+each run it started it shows that run's progress: once a second, and once
+more when the run exits, it reads what was appended to the run's
+`runs/<issue>/events.jsonl` and prints the lines `sous run` would print at
+the same level, each with the issue after the stamp:
+`2026-12-14T14:02:31 #83 implement -> review (4 min, $2.10)`. A step
+that ran no agent carries its summary, so a merge's push shows on its
+transition line (`#83 merge -> done (12 s): squashed 3 commits as a1b2c3d,
+pushed main to origin`). The run's stdout is not read; its stderr is kept
+for the line reporting its failure.
+
+The daemon's own lines carry levels too:
+
+| Level | Line |
+| --- | --- |
+| `info` | a run started or rerun after a crash, with its command and pid; `running in <repository>` for an issue picked through a shared tracker; each skipped issue and why |
+| `warn` | a run that exited with a failure code or a signal, with the last line of its stderr; `crashed again; set <labels>:blocked` |
+| `debug` | a poll that started nothing, naming the tracker it asked |
+
+A skipped issue (an open blocker, no or several accepting flows, a live
 lock, a blocker the tracker cannot follow) is reported once per daemon,
-again only when the reason changes. A quiet pass prints nothing. The
-run's own output goes to its record (`sous status`, `sous ui`), not to
-the daemon's. `./sous status` shows the daemon (its pid and since when,
+again only when the reason changes. An idle daemon at `info` prints
+nothing; at `debug` each poll shows that it is alive. `./sous status` shows the daemon (its pid and since when,
 or none) and one row per issue in this order: running, blocked,
 crashed, interrupted, then ready, the issues carrying `<labels>:ready`
 (an issue handed back after a block, a crash or an interrupt among
@@ -1780,6 +1844,8 @@ newer engine added say, is one error row naming the problem. Without
   `portsOf(fakeSandbox({ agent: [...], exec: {...} }), { git, tracker })`.
 - `fakeGit`, `fakeTracker` (+ `issue`), `fakeSandbox`, `agentResult`,
   `envelope`, `ok`, `fail`: scripted ports and answers.
+- `silentLog` and `fakeLogger()`: the executor's `log` port, writing
+  nothing or keeping each line in `lines.<level>`.
 
 A module alone (from `test/steps/close-work.test.ts`):
 
@@ -1851,7 +1917,7 @@ commits the rename with the spec. Nothing renames it before that.
 | `sous run: engine 0.9.1 does not satisfy engine: ^0.8.0 of …` (or `sous watch: …`) | The repository's definitions were written for other engine versions. Run it with an engine in the range (its own `./sous`, or install that version), or, once the flows and steps work on this engine, widen `engine:` in `sous.yaml`; [chapter 9](#9-settings-sousyaml). |
 | `sous run: … states no engine: range in sous.yaml; add engine: ^0.9.1` (or `sous watch: …`, or `engine: "…" is not a semver range`) | Every project needs the key, `sous run`, `sous watch` and `sous validate` alike. Add the line the message names to `.sous/sous.yaml`, or correct the value; [chapter 9](#9-settings-sousyaml). |
 | `package.json: package: … load as CommonJS …` from `sous validate` | Steps and tracker modules are ES modules: add `"type": "module"` to `.sous/package.json`, or create it with that line; [chapter 5](#5-steps). |
-| `warning: ~/.claude/skills/tdd shadows .claude/skills/tdd; Claude Code prefers the personal copy` from `sous validate` | A personal copy of a listed skill sits in the home directory, and Claude Code loads it instead of the one `sous init` installed. Remove or rename `~/.claude/skills/tdd`; for your own sessions install the skills as the plugin, whose skills never conflict; [§ 8.4](#84-skills). |
+| `warning: ~/.claude/skills/tdd shadows .claude/skills/tdd; Claude Code prefers the personal copy` from `sous validate` | A personal copy of a listed skill sits in the home directory, and Claude Code loads it instead of the one `sous init` installed. Remove or rename `~/.claude/skills/tdd`; for your own sessions install the skills as the plugin, whose skills never conflict; [§ 8.5](#85-skills). |
 | `validate: … input "x" has no placeholder in the prompt` | Every declared input must be used; add `{{x}}` to the prompt or mark the input `prompt: false` when prepare or eval reads it. |
 | `validate: route to "…" names no step id` / `the last route must be an else` | Routes need an existing target and a fallthrough; see [chapter 6](#6-flows). |
 | `sous run: issue 42 is in several trackers; name the entry: sous run web#42, …` | In a home repository more than one entry's tracker holds that number open. Type the qualified form for the entry you mean; [chapter 21](#21-multi-repo-setup) describes the lookup. |

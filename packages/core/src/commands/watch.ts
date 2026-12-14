@@ -6,46 +6,67 @@
  * of the daemon's own engine with `SOUS_ROOT` at the repository's `.sous/`,
  * the flow resolved as `sous run <issue>` resolves it, one run at a time.
  *
+ * The daemon shows each run's progress as `sous run` would at the same
+ * level: it follows the child's event file and renders each event with the
+ * issue as prefix, never reading the child's stdout (ADR 0001).
+ *
  * The daemon owns nothing a run owns: locks, sessions, labels and comments
  * stay the run's. Its own state is in memory (what it reported, what it
  * retried) and lasts as long as the process; one watch lock per project
  * keeps a second daemon out.
  */
 import { spawn as spawnProcess } from "node:child_process";
-import { readFile, rm } from "node:fs/promises";
+import { existsSync, statSync } from "node:fs";
+import { open, readFile, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { Exec } from "../adapters/exec.js";
+import { isRetiredEvent } from "../adapters/eventlog.js";
+import { createLogger } from "../adapters/logger.js";
 import { logDir } from "../adapters/logs.js";
 import { ENGINE_VERSION, engineCheckOf, engineRefusalOf } from "../config/engine.js";
 import { flowLabelsOf, resolveFlow } from "../config/resolve.js";
 import { messageOf, readYaml } from "../config/schema.js";
 import { loadSettings, projectDirs, requiredTracker, SETTINGS_FILE } from "../config/settings.js";
 import { listFlows } from "../config/validate.js";
+import { chooseLevel, type Logger, type LogLevel } from "../ports/logger.js";
 import { byId, stateLabels, type Issue } from "../ports/tracker.js";
+import { isEvent, type Event } from "../session/events.js";
+import { eventsFile } from "../session/paths.js";
+import { createRenderer } from "../session/render.js";
 import { routeIssue, type Route } from "../config/repos.js";
 import { lookupOf, type Lookup, type LookupEntry } from "../lookup.js";
 import { repoRootOf } from "../root.js";
 import { acquireLock, classifyLock, isProcessAlive, liveLocks, lockPath, locksDir, type AcquireResult } from "./lock.js";
 import { onProcessSignal, SIGNAL_EXIT_CODES, SIGNAL_GRACE_MS, type SignalHandler, type StopSignal } from "./run.js";
 
-export const USAGE = "usage: sous watch [--once] [--interval <seconds>]";
+export const USAGE = "usage: sous watch [--once] [--interval <seconds>] [--log <level>]";
 
 export const DEFAULT_INTERVAL_SECONDS = 60;
 
-export type WatchArgs = { once: boolean; intervalSeconds: number };
+/** `level` is `--log`'s, else `SOUS_LOG`'s, else `info`, as for `sous run`. */
+export type WatchArgs = { once: boolean; intervalSeconds: number; level: LogLevel };
 
-export const parseWatchArgs = (args: readonly string[]): WatchArgs | { error: string } => {
-  const parsed: WatchArgs = { once: false, intervalSeconds: DEFAULT_INTERVAL_SECONDS };
+/** `env` is the environment `SOUS_LOG` is read from. */
+export const parseWatchArgs = (args: readonly string[], env: Readonly<Record<string, string | undefined>> = process.env): WatchArgs | { error: string } => {
+  let once = false;
+  let intervalSeconds = DEFAULT_INTERVAL_SECONDS;
+  let log: string | undefined;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i];
-    if (arg === "--once") parsed.once = true;
+    if (arg === "--once") once = true;
     else if (arg === "--interval") {
       const value = Number(args[++i]);
       if (!Number.isInteger(value) || value < 1) return { error: `--interval takes a whole number of seconds, at least 1\n${USAGE}` };
-      parsed.intervalSeconds = value;
+      intervalSeconds = value;
+    } else if (arg === "--log") {
+      const value = args[++i];
+      if (value === undefined || value.startsWith("--") || value === "") return { error: `--log takes a level\n${USAGE}` };
+      log = value;
     } else return { error: `unknown argument ${String(arg)}\n${USAGE}` };
   }
-  return parsed;
+  const chosen = chooseLevel(log, env["SOUS_LOG"]);
+  if ("error" in chosen) return { error: `sous watch: ${chosen.error}\n${USAGE}` };
+  return { once, intervalSeconds, level: chosen.level };
 };
 
 /** How a child ended; `stderr` is what it wrote there, for the one line reporting a failure. */
@@ -53,8 +74,8 @@ export type ChildExit = { code: number | null; signal: string | null; stderr: st
 
 export type Child = { pid: number | undefined; exited: Promise<ChildExit>; kill: (signal: StopSignal) => void };
 
-/** Starts `command args` in `cwd` with `env` over the daemon's own; `onOutput` gets each line the child prints on stdout. Injected so tests start no processes. */
-export type Spawn = (command: string, args: readonly string[], options: { cwd: string; env?: Record<string, string>; onOutput: (line: string) => void }) => Child;
+/** Starts `command args` in `cwd` with `env` over the daemon's own, its stdout ignored: the run's progress is read from its events. Injected so tests start no processes. */
+export type Spawn = (command: string, args: readonly string[], options: { cwd: string; env?: Record<string, string> }) => Child;
 
 /** Node's flags that load code before the CLI, as tsx registers its loader in a checkout; each takes a value. */
 const LOADER_FLAGS = new Set(["--import", "--loader", "--experimental-loader", "--require", "-r"]);
@@ -98,8 +119,19 @@ export type WatchDeps = {
   /** The running engine's version, checked against the project's own `engine:`; injectable for tests. */
   engineVersion?: string;
   spawn: Spawn;
+  /** Where the daemon's failures go as they are (a pass that could not ask a tracker, a refusal); its lines go through `log`. */
   out: (line: string) => void;
   err: (line: string) => void;
+  /**
+   * The daemon's lines and its runs' rendered progress. `watchCommand` builds
+   * it from `--log` over `out` and `err`; `createWatcher` without one logs at
+   * `info` over them.
+   */
+  log?: Logger;
+  /** The time the log lines are stamped with; injectable for tests. */
+  stamp?: () => Date;
+  /** How often a run's event file is read while it runs, in milliseconds; 1000 unless a test says otherwise. */
+  followMs?: number;
   pid?: number;
   isAlive?: (pid: number) => boolean;
   /** Waits between passes; the signal ends the wait early. */
@@ -121,8 +153,46 @@ const lastLine = (text: string): string | undefined =>
     .filter((l) => l !== "")
     .at(-1);
 
-/** A run's line saying it pushed the base branch: the one piece of a run's output the daemon passes on. */
-const PUSHED = /\bpushed \S+ to \S+/;
+/**
+ * Follows the event file at `path` from its size now: each `read` hands the
+ * events in the complete lines appended since the last one to `render`, and
+ * a partial last line waits for the next read. A retired or unparseable
+ * line is skipped; a file that shrank (a restart removed the run's folder)
+ * is read again from its start. Reads never overlap.
+ */
+const followEvents = (path: string, render: (event: Event) => void): { read: () => Promise<void> } => {
+  let offset = existsSync(path) ? statSync(path).size : 0;
+  const readOnce = async (): Promise<void> => {
+    const handle = await open(path, "r").catch(() => undefined);
+    if (handle === undefined) return;
+    let chunk: Buffer;
+    try {
+      const { size } = await handle.stat();
+      if (size < offset) offset = 0;
+      if (size === offset) return;
+      chunk = Buffer.alloc(size - offset);
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, offset);
+      chunk = chunk.subarray(0, bytesRead);
+    } finally {
+      await handle.close();
+    }
+    const end = chunk.lastIndexOf(0x0a);
+    if (end === -1) return;
+    offset += end + 1;
+    for (const line of chunk.subarray(0, end).toString("utf8").split("\n")) {
+      if (line.trim() === "") continue;
+      let raw: unknown;
+      try {
+        raw = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (!isRetiredEvent(raw) && isEvent(raw)) render(raw);
+    }
+  };
+  let reading = Promise.resolve();
+  return { read: () => (reading = reading.then(readOnce, readOnce)) };
+};
 
 export type Watcher = {
   /** One look at every tracker: reports what it skips (once) and starts at most one run per repository. */
@@ -151,7 +221,7 @@ type RepoWatcher = {
 
 const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, stopping: () => boolean): RepoWatcher => {
   const { root, repoRoot, tracker } = repo;
-  const { out } = deps;
+  const log = deps.log ?? createLogger({ level: "info", out: deps.out, err: deps.err });
   const isAlive = deps.isAlive ?? isProcessAlive;
   const file = join(root, SETTINGS_FILE);
   const settings = loadSettings(file);
@@ -196,7 +266,7 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
       issue.id,
       [`sous watch reran this issue after a crash and the rerun crashed as well, so it stops here.`, "", `The run's agent logs are in \`${logs}\`; its session and events in \`${relative(repoRoot, join(dirs.runs, issue.id))}\`.`, `Fix the cause, then set \`${ready}\` to hand it back.`].join("\n"),
     );
-    out(`${name(issue)}: crashed again; set ${blocked}, logs in ${logs}`);
+    log.warn(`${name(issue)}: crashed again; set ${blocked}, logs in ${logs}`);
   };
 
   const start = (issue: Issue, flow: string, rerun: boolean, note: string): void => {
@@ -205,11 +275,15 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
     const args = [...prefix, "run", issue.id, "--flow", flow];
     const line = `sous run ${issue.id} --flow ${flow}`;
     // The repository's definitions, this engine: SOUS_ROOT names the project, never its wrapper or install.
-    const child = deps.spawn(command, args, { cwd: repoRoot, env: { SOUS_ROOT: root }, onOutput: (text) => (PUSHED.test(text) ? out(`${name(issue)}: ${text.trim()}`) : undefined) });
+    // Followed from where the file ends now, so a resumed run's earlier events are not shown again.
+    const events = followEvents(eventsFile(dirs.runs, issue.id), createRenderer(log, `${name(issue)} `));
+    const child = deps.spawn(command, args, { cwd: repoRoot, env: { SOUS_ROOT: root } });
     const how = `(pid ${child.pid}, ${deps.engine.join(" ")} in ${repoRoot})`;
     // Picked through a shared tracker: the label chose the repository, so the line says which tracker it came from.
-    if (repo.shared) out(`${issue.ref}: running in ${repo.name} (${repo.location.at})`);
-    out(rerun ? `${name(issue)}: ${note}rerunning ${line} after a crash ${how}` : `${name(issue)}: ${note}started ${line} ${how}`);
+    if (repo.shared) log.info(`${issue.ref}: running in ${repo.name} (${repo.location.at})`);
+    log.info(rerun ? `${name(issue)}: ${note}rerunning ${line} after a crash ${how}` : `${name(issue)}: ${note}started ${line} ${how}`);
+    const timer = setInterval(() => void events.read(), deps.followMs ?? 1000);
+    timer.unref();
     let interrupted = false;
     const kill = child.kill;
     child.kill = (signal) => {
@@ -217,9 +291,12 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
       kill(signal);
     };
     const ended = child.exited.then(async (result) => {
+      clearInterval(timer);
+      // Once more after the exit: the run's last events, its end line among them, come before the daemon's own.
+      await events.read().catch(() => undefined);
       if (result.code !== 0 && !interrupted) {
         const why = lastLine(result.stderr);
-        out(`${name(issue)}: ${line} exited with ${result.code ?? result.signal}${why !== undefined ? `: ${why}` : ""}`);
+        log.warn(`${name(issue)}: ${line} exited with ${result.code ?? result.signal}${why !== undefined ? `: ${why}` : ""}`);
       }
       try {
         if (rerun && !interrupted) await blockIfCrashed(issue);
@@ -291,7 +368,10 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
         else next ??= { issue, ...verdict };
       }
       // One run per repository: the daemon's own, or one a human started by hand.
-      if (next === undefined || current !== undefined || (await liveLocks(root, isAlive)).length > 0) return;
+      if (next === undefined || current !== undefined || (await liveLocks(root, isAlive)).length > 0) {
+        log.debug(`${deps.listed ? `${repo.name}: ` : ""}polled ${repo.location.type} ${repo.location.at}: started nothing`);
+        return;
+      }
       if (stopping()) return;
       if (next.rerun) retried.add(next.issue.id);
       // A crashed run's lock, rerun or handed back with ready: `sous run` never takes over a stale lock.
@@ -318,14 +398,15 @@ const routeOf = (issue: Issue, seenIn: WatchRepo, deps: WatchDeps): Route =>
 export const createWatcher = (deps: WatchDeps): Watcher => {
   /** Keys once printed: an issue reachable through two trackers is reported once. */
   const reported = new Set<string>();
+  const log = deps.log ?? createLogger({ level: "info", out: deps.out, err: deps.err });
   const report: Reporter = (key, line) => {
     if (reported.has(key)) return;
     reported.add(key);
-    deps.out(line);
+    log.info(line);
   };
   /** Set by the first interrupt: from then on no run starts, wherever the pass is. */
   let stopped = false;
-  const watchers = deps.repos.map((repo) => createRepoWatcher(repo, deps, report, () => stopped));
+  const watchers = deps.repos.map((repo) => createRepoWatcher(repo, { ...deps, log }, report, () => stopped));
   const byName = new Map(watchers.map((w) => [w.repo.name, w]));
   const prefix = (repo: WatchRepo): string => (deps.listed ? `${repo.name}: ` : "");
 
@@ -385,26 +466,17 @@ export const createWatcher = (deps: WatchDeps): Watcher => {
  * process under it and the run's agents, as a Ctrl-C reaches a foreground
  * `sous run`.
  */
-export const spawnChild: Spawn = (command, args, { cwd, env: extra = {}, onOutput }) => {
+export const spawnChild: Spawn = (command, args, { cwd, env: extra = {} }) => {
   // The daemon's SOUS_ROOT names its own project; the run gets the one `extra` names, or finds its own from its cwd.
   const { SOUS_ROOT: _daemonRoot, ...inherited } = process.env;
-  const child = spawnProcess(command, [...args], { cwd, env: { ...inherited, ...extra }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawnProcess(command, [...args], { cwd, env: { ...inherited, ...extra }, detached: true, stdio: ["ignore", "ignore", "pipe"] });
   let stderr = "";
-  let pending = "";
-  child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
-    const lines = (pending + chunk).split("\n");
-    pending = lines.pop() ?? "";
-    for (const line of lines) onOutput(line);
-  });
   child.stderr.setEncoding("utf8").on("data", (chunk: string) => {
     stderr = (stderr + chunk).slice(-4000);
   });
   const exited = new Promise<ChildExit>((resolve) => {
     child.on("error", (error) => resolve({ code: null, signal: null, stderr: `${stderr}\n${error.message}` }));
-    child.on("close", (code, signal) => {
-      if (pending !== "") onOutput(pending);
-      resolve({ code, signal, stderr });
-    });
+    child.on("close", (code, signal) => resolve({ code, signal, stderr }));
   });
   return {
     pid: child.pid,
@@ -423,9 +495,10 @@ export const spawnChild: Spawn = (command, args, { cwd, env: extra = {}, onOutpu
 /**
  * The repositories `sous watch` in the project at `root` serves: the lookup
  * (`lookupOf`), each entry built from its own `.sous/`; a wrapper or
- * `node_modules` there is neither needed nor used.
+ * `node_modules` there is neither needed nor used. `log` reaches the
+ * trackers, which log their requests at `debug`.
  */
-export const watchReposOf = (root: string, exec?: Exec, engineVersion: string = ENGINE_VERSION): Promise<Lookup> => lookupOf(root, exec, engineVersion);
+export const watchReposOf = (root: string, exec?: Exec, engineVersion: string = ENGINE_VERSION, log?: Logger): Promise<Lookup> => lookupOf(root, exec, engineVersion, undefined, log);
 
 const pause = (ms: number, signal: AbortSignal): Promise<void> =>
   new Promise((resolve) => {
@@ -474,7 +547,8 @@ export const watchCommand = async (args: readonly string[], deps: WatchDeps): Pr
 
   let watcher: Watcher;
   try {
-    watcher = createWatcher(deps);
+    // The level is the command's: a logger handed in is replaced by one at `--log` over `out` and `err`.
+    watcher = createWatcher({ ...deps, log: createLogger({ level: parsed.level, out: deps.out, err: deps.err, ...(deps.stamp !== undefined ? { clock: deps.stamp } : {}) }) });
   } catch (error) {
     await release();
     throw error;

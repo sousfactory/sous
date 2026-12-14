@@ -18,19 +18,40 @@ import { foldTimeline } from "../../src/session/timeline.js";
 import { createSession, setWork } from "../../src/session/update.js";
 import { answer, execRoot, fakeClock } from "../fakes/executor.js";
 import { fakeGit, type FakeGit } from "../fakes/git.js";
+import { fakeLogger } from "../fakes/logger.js";
 import { fakeTracker, issue, type FakeTracker } from "../fakes/tracker.js";
 import { shortIds } from "../helpers.js";
 import { fakeSandbox, untilAborted, type AgentScript, type FakeSandbox } from "../fakes/sandbox.js";
 
+/** The run's progress lines start with a local time stamp; the tests read what follows it. */
+const unstamped = (line: string): string => line.replace(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d /, "");
+
 describe("parseRunArgs", () => {
+  beforeEach(() => vi.stubEnv("SOUS_LOG", ""));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("takes --log, else SOUS_LOG, else info; quiet is warn; the flag is kept as typed", () => {
+    expect(parseRunArgs(["7", "--log", "debug"], { SOUS_LOG: "error" })).toEqual({ issue: "7", restart: false, level: "debug", log: "debug" });
+    expect(parseRunArgs(["7", "--log", "quiet"], {})).toEqual({ issue: "7", restart: false, level: "warn", log: "quiet" });
+    expect(parseRunArgs(["7"], { SOUS_LOG: "trace" })).toEqual({ issue: "7", restart: false, level: "trace" });
+    expect(parseRunArgs(["7"], {})).toEqual({ issue: "7", restart: false, level: "info" });
+  });
+
+  it("refuses an unknown level in the flag or the variable with the usage line and the known names, and --log without a level", () => {
+    const usage = "usage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]";
+    expect(parseRunArgs(["7", "--log", "loud"], {})).toEqual({ error: `sous run: --log: unknown level "loud" (known: quiet, error, warn, info, debug, trace)\n${usage}` });
+    expect(parseRunArgs(["7"], { SOUS_LOG: "verbose" })).toEqual({ error: `sous run: SOUS_LOG: unknown level "verbose" (known: quiet, error, warn, info, debug, trace)\n${usage}` });
+    expect(parseRunArgs(["7", "--log"], {})).toEqual({ error: `--log takes a level\n${usage}` });
+  });
+
   it("takes the issue, --flow <name> and --restart in any order", () => {
-    expect(parseRunArgs(["12"])).toEqual({ issue: "12", restart: false });
-    expect(parseRunArgs(["--restart", "3", "--flow", "feature"])).toEqual({ flow: "feature", issue: "3", restart: true });
+    expect(parseRunArgs(["12"])).toEqual({ issue: "12", restart: false, level: "info" });
+    expect(parseRunArgs(["--restart", "3", "--flow", "feature"])).toEqual({ flow: "feature", issue: "3", restart: true, level: "info" });
   });
 
   it("keeps a # inside the issue as typed, dropping one leading #; name#issue is the home repository's to split", () => {
-    expect(parseRunArgs(["web#42", "--flow", "task"])).toEqual({ issue: "web#42", flow: "task", restart: false });
-    expect(parseRunArgs(["#42"])).toEqual({ issue: "42", restart: false });
+    expect(parseRunArgs(["web#42", "--flow", "task"])).toEqual({ issue: "web#42", flow: "task", restart: false, level: "info" });
+    expect(parseRunArgs(["#42"])).toEqual({ issue: "42", restart: false, level: "info" });
     expect(parseRunArgs(["#"])).toMatchObject({ error: expect.stringContaining("usage:") });
   });
 
@@ -42,23 +63,23 @@ describe("parseRunArgs", () => {
   });
 
   it("rejects --repo, naming the qualified form that replaces it", () => {
-    expect(parseRunArgs(["42", "--repo", "api"])).toEqual({ error: "sous run: --repo is gone; name the entry with the issue: sous run api#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]" });
+    expect(parseRunArgs(["42", "--repo", "api"])).toEqual({ error: "sous run: --repo is gone; name the entry with the issue: sous run api#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]" });
     expect(parseRunArgs(["--repo", "api", "#42", "--restart"])).toMatchObject({ error: expect.stringContaining("sous run api#42 --restart\n") });
   });
 
   it("keeps anything that is not a run number as a tracker reference for the adapter to resolve", () => {
-    expect(parseRunArgs(["proj-a.1"])).toEqual({ issue: "proj-a.1", restart: false });
-    expect(parseRunArgs(["1.5", "--flow", "task"])).toEqual({ flow: "task", issue: "1.5", restart: false });
+    expect(parseRunArgs(["proj-a.1"])).toEqual({ issue: "proj-a.1", restart: false, level: "info" });
+    expect(parseRunArgs(["1.5", "--flow", "task"])).toEqual({ flow: "task", issue: "1.5", restart: false, level: "info" });
   });
 
   it("rejects the old positional form with the new one, the values as typed", () => {
-    expect(parseRunArgs(["task", "42"])).toEqual({ error: "sous run: the flow is an option now: sous run 42 --flow task\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]" });
+    expect(parseRunArgs(["task", "42"])).toEqual({ error: "sous run: the flow is an option now: sous run 42 --flow task\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]" });
     expect(parseRunArgs(["task", "#42", "--restart"])).toMatchObject({ error: expect.stringContaining("sous run #42 --flow task --restart\n") });
   });
 
   it("rejects missing or invalid arguments and unknown options", () => {
     for (const args of [[], ["#"], ["task", "1", "extra"], ["1", "--flow"], ["1", "--flow", "--restart"]]) {
-      expect(parseRunArgs(args)).toMatchObject({ error: expect.stringContaining("usage: sous run <issue | name#issue> [--flow <name>] [--restart]") });
+      expect(parseRunArgs(args)).toMatchObject({ error: expect.stringContaining("usage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]") });
     }
     expect(parseRunArgs(["1", "--force"])).toMatchObject({ error: expect.stringContaining("unknown option --force") });
   });
@@ -101,8 +122,12 @@ describe("runCommand", () => {
     out = [];
     err = [];
     confirmed = true;
+    vi.stubEnv("SOUS_LOG", "");
   });
-  afterEach(() => rm(repoRoot, { recursive: true, force: true }));
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(repoRoot, { recursive: true, force: true });
+  });
 
   /** Like the real one: creates the branch when missing, reuses it otherwise. */
   const openSandbox: OpenSandbox = async (options) => {
@@ -119,8 +144,8 @@ describe("runCommand", () => {
     tracker,
     openSandbox,
     confirm: async () => confirmed,
-    out: (l) => out.push(l),
-    err: (l) => err.push(l),
+    out: (l) => out.push(unstamped(l)),
+    err: (l) => err.push(unstamped(l)),
     clock: fakeClock(),
     pid: 4242,
     isAlive: () => false,
@@ -219,6 +244,42 @@ describe("runCommand", () => {
     expect(await runCommand(["7", "--flow", "walk", "--restart"], deps())).toBe(0);
     expect(tracker.claims).toEqual([]);
     expect(tracker.issues.get("7")).toMatchObject({ state: "open", labels: ["type:task"] });
+  });
+
+  it("prints the run's progress rendered from its events at info, each line stamped with the local time", async () => {
+    const raw: string[] = [];
+    expect(await runCommand(["7", "--flow", "walk"], deps({ out: (l) => raw.push(l), stamp: () => new Date(2026, 11, 14, 14, 2, 31) }))).toBe(0);
+
+    expect(raw.every((l) => l.startsWith("2026-12-14T14:02:31 "))).toBe(true);
+    expect(raw.map(unstamped)).toEqual([
+      `starting #7 at start in ${worktree}`,
+      "spec: no specs/7-cap-asset-slug-length/spec.md; the issue is the spec",
+      "start: start",
+      expect.stringMatching(/^start -> work \(\d+ s\)/),
+      "work: start",
+      expect.stringMatching(/^work -> finish \(\d+ s\)$/),
+      "finish: start",
+      expect.stringMatching(/^finish -> done \(\d+ s\)/),
+      expect.stringMatching(/^done in \d+ s$/),
+      "#7: done",
+    ]);
+  });
+
+  it("prints the iterations at debug and nothing on stdout at quiet, where a blocked run still warns on stderr", async () => {
+    expect(await runCommand(["7", "--flow", "walk", "--log", "debug"], deps())).toBe(0);
+    expect(out).toContain("work: iteration 1 (claude claude-x)");
+
+    out.length = 0;
+    agent = [answer("w1", false, "red"), answer("w2", false, "red"), answer("w3", false, "red")];
+    expect(await runCommand(["7", "--flow", "walk", "--log", "quiet", "--restart"], deps())).toBe(1);
+    expect(out).toEqual(["restart: removed " + runDir(runs(), "7") + ", the worktree and branch " + BRANCH]);
+    expect(err).toEqual([expect.stringMatching(/^blocked in work after \d+ s$/)]);
+  });
+
+  it("refuses an unknown level with the usage line before anything runs", async () => {
+    expect(await runCommand(["7", "--log", "loud"], deps())).toBe(2);
+    expect(err).toEqual([expect.stringContaining('unknown level "loud"')]);
+    expect(opened).toEqual([]);
   });
 
   it("exits 1, mirrors blocked and closes the run as blocked when the agent exhausts its iterations", async () => {
@@ -594,7 +655,7 @@ describe("runCommand", () => {
 
   it("rejects the old positional form with the new one and starts nothing", async () => {
     expect(await runCommand(["walk", "7"], deps())).toBe(2);
-    expect(err).toEqual(["sous run: the flow is an option now: sous run 7 --flow walk\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]"]);
+    expect(err).toEqual(["sous run: the flow is an option now: sous run 7 --flow walk\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]"]);
     expect(opened).toEqual([]);
     expect(await loadSession(sessionFile(runs(), "7"))).toBeUndefined();
     expect(await lockExists()).toBe(false);
@@ -683,6 +744,7 @@ describe("runCommand", () => {
       tracker.issues.set(FULL, { ...tracker.issues.get(FULL)!, labels: ["type:task", "sous:ready"] });
       await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}tracker: { type: local, dir: issues, shared: false, labels: sous }\n`);
       const said: string[] = [];
+      const log = fakeLogger();
       const started: string[][] = [];
       let lockKept = false;
       const watching: OpenSandbox = async (options) => {
@@ -696,6 +758,7 @@ describe("runCommand", () => {
           isAlive: (pid) => pid === 4242,
           out: (l) => said.push(l),
           err: (l) => said.push(l),
+          log,
         });
         await watcher.pass();
         lockKept = await lockExists(FULL);
@@ -703,7 +766,8 @@ describe("runCommand", () => {
       };
       expect(await runCommand(["abc.1", "--flow", "walk"], deps({ openSandbox: watching }))).toBe(0);
       expect(started).toEqual([]);
-      expect(said).toEqual([`${FULL} skipped: a run holds its lock (pid 4242)`]);
+      expect(said).toEqual([]);
+      expect(log.all).toEqual([["info", `${FULL} skipped: a run holds its lock (pid 4242)`], ["debug", expect.stringMatching(/: started nothing$/)]]);
       expect(lockKept).toBe(true);
     });
 

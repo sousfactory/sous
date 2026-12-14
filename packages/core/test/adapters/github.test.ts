@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import type { Exec, ExecResult } from "../../src/adapters/exec.js";
 import { createGitHubTracker, isTransient, toIssue } from "../../src/adapters/github.js";
 import { labelPrefixOf, swapStateLabel } from "../../src/ports/tracker.js";
+import { fakeLogger } from "../fakes/logger.js";
 
 const ok = (stdout: string): ExecResult => ({ code: 0, stdout, stderr: "" });
 const fail = (stderr: string): ExecResult => ({ code: 1, stdout: "", stderr });
@@ -382,5 +383,31 @@ describe("createGitHubTracker", () => {
         else expect(call.slice(-2)).toEqual(["-R", "sousfactory/planning"]);
       }
     });
+  });
+});
+
+describe("GitHub tracker logging", () => {
+  it("logs one debug line per request, naming the verb and the issue", async () => {
+    const log = fakeLogger();
+    const exec: Exec = async () => ok(issueJson({ number: 83 }));
+    const tracker = createGitHubTracker({ exec, repo: "acme/web", log });
+    await tracker.getIssue("#83");
+    expect(log.all).toEqual([["debug", "gh issue view 83"]]);
+  });
+
+  it("names an api request by its method and path", async () => {
+    const log = fakeLogger();
+    const exec: Exec = async () => ok("12\n");
+    await createGitHubTracker({ exec, repo: "acme/web", log }).parent("83");
+    expect(log.all).toEqual([["debug", "gh api GET repos/acme/web/issues/83/parent"]]);
+  });
+
+  it("warns of a retry through the logger when no warn is given", async () => {
+    const log = fakeLogger();
+    let n = 0;
+    const exec: Exec = async () => (n++ === 0 ? fail("HTTP 502") : ok(issueJson({ number: 83 })));
+    await createGitHubTracker({ exec, repo: "acme/web", log, sleep: async () => undefined }).getIssue("83");
+    expect(log.lines.warn).toHaveLength(1);
+    expect(log.lines.debug).toEqual(["gh issue view 83"]);
   });
 });

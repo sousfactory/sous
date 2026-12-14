@@ -14,6 +14,8 @@ import { bumpIteration, markBlocked, setWork } from "../../src/session/update.js
 import { fakeEventLog } from "../fakes/eventlog.js";
 import { answer, CODEX, entryOf, flowOf, portsOf, sessionOf, visit } from "../fakes/executor.js";
 import { fakeGit } from "../fakes/git.js";
+import { fakeLogger } from "../fakes/logger.js";
+import { walk } from "../fakes/index.js";
 import { agentResult, fail, fakeSandbox, ok } from "../fakes/sandbox.js";
 import { issue } from "../fakes/tracker.js";
 
@@ -227,16 +229,16 @@ describe("runFlow: cost", () => {
 
 describe("runFlow: skills", () => {
   it("records no skills event and warns nothing, whatever skills the agent reports or calls", async () => {
-    const warnings: string[] = [];
+    const log = fakeLogger();
     const legacy = { ...answer("s1"), envelope: { ...answer("s1").envelope, skills: [{ name: "tdd", status: "followed" }] } };
     const sandbox = fakeSandbox({ agent: [{ ...legacy, toolCalls: [{ name: "Skill", input: { skill: "tdd" } }] }] });
-    const ports = portsOf(sandbox, { log: { info: () => undefined, warn: (line) => warnings.push(line) } });
+    const ports = portsOf(sandbox, { log });
 
     const { next } = await visit(entryOf("build", "agent", { with: { task: 'it; call the Skill tool with "tdd"' } }), undefined, ports);
 
     expect(next).toBe("done");
     expect(ports.events.types()).not.toContain("skills");
-    expect(warnings).toEqual([]);
+    expect(log.lines.warn).toEqual([]);
   });
 });
 
@@ -323,13 +325,16 @@ describe("runFlow: deterministic steps", () => {
     expect(ports.sandbox.requests).toEqual([]);
   });
 
-  it("prints a module step's summary between its start and its route, so a run's output says what a code step did", async () => {
-    const lines: string[] = [];
-    const ports = portsOf(fakeSandbox(), { log: { info: (line) => lines.push(line), warn: () => undefined } });
-    await visit(entryOf("start", "echo"), undefined, ports);
-    await visit(entryOf("noop", "void"), undefined, portsOf(fakeSandbox(), { log: { info: (line) => lines.push(line), warn: () => undefined } }));
+  it("writes no line for a moment that has an event: a walked flow leaves events and no log line", async () => {
+    const log = fakeLogger();
+    const flow = flowOf(entryOf("start", "echo", { routes: [{ to: "build" }] }), entryOf("build", "agent", { with: { task: "t" } }));
+    const ports = portsOf(fakeSandbox({ agent: [new AgentOutputError("bad", "{x", "s1"), answer("s1")] }), { log });
 
-    expect(lines).toEqual(["start: start", "echo", "start -> done", "noop: start", "noop -> done"]);
+    await walk(flow, ports);
+
+    expect(ports.events.types()).toContain("span.close");
+    expect(ports.events.of("output")[0]?.envelope.summary).toBe("echo");
+    expect(log.all).toEqual([]);
   });
 
   it("reads ctx.baseBranch, the base branch setting, in inputs and routes; main unless a run sets another", async () => {

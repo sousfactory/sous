@@ -17,12 +17,12 @@ const parseLine = (line: string, last: boolean): unknown => {
   }
 };
 
-const isRetired = (raw: unknown): boolean =>
+export const isRetiredEvent = (raw: unknown): boolean =>
   typeof raw === "object" && raw !== null && RETIRED_EVENT_TYPES.includes((raw as { type?: unknown }).type as string);
 
 /** A retired event type is dropped; any other line that is not an event is an error. */
 const toEvents = (raw: unknown, index: number): Event[] => {
-  if (isRetired(raw)) return [];
+  if (isRetiredEvent(raw)) return [];
   if (!isEvent(raw)) throw new Error(`events.jsonl line ${index + 1} is not an event: ${JSON.stringify(raw)}`);
   return [raw];
 };
@@ -48,4 +48,16 @@ export const createFileEventLog = (path: string): EventLog => ({
       throw error;
     }
   },
+});
+
+/**
+ * `log` that also hands each appended event to `observe` once it is
+ * written: how `sous run` renders its progress from the record itself.
+ */
+export const observedEventLog = (log: EventLog, observe: (event: Event) => void): EventLog => ({
+  async append(event) {
+    await log.append(event);
+    observe(event);
+  },
+  readAll: () => log.readAll(),
 });

@@ -1,5 +1,5 @@
 /**
- * `sous run <issue> [--flow <name>] [--restart]`: everything around the
+ * `sous run <issue> [--flow <name>] [--restart] [--log <level>]`: everything around the
  * executor (flow resolution, validation, lock, session, sandbox, run
  * segment, signals). Re-entry after `blocked` and resume after a crash
  * need nothing here; the executor reads both from the session.
@@ -10,8 +10,9 @@ import { readdir, rm } from "node:fs/promises";
 import { hostname } from "node:os";
 import { join, relative } from "node:path";
 import { createInterface } from "node:readline";
-import { createFileEventLog } from "../adapters/eventlog.js";
+import { createFileEventLog, observedEventLog } from "../adapters/eventlog.js";
 import { exec } from "../adapters/exec.js";
+import { createLogger } from "../adapters/logger.js";
 import { worktreePathFor, type OpenSandbox } from "../adapters/sandbox.js";
 import { ENGINE_VERSION, engineCheckOf, engineRefusalOf } from "../config/engine.js";
 import { acceptsLabels, BLOCKED, DONE, loadFlow, type Flow } from "../config/flow.js";
@@ -20,15 +21,17 @@ import { messageOf } from "../config/schema.js";
 import { loadSettings, projectDirs, SETTINGS_FILE } from "../config/settings.js";
 import { validateProject } from "../config/validate.js";
 import { InterruptedError } from "../exec/errors.js";
-import { runFlow, type Logger } from "../exec/executor.js";
+import { runFlow } from "../exec/executor.js";
 import type { Session } from "../exec/scope.js";
 import type { Issue, Work } from "../index.js";
 import { createLifecycle } from "../lifecycle.js";
 import type { Git } from "../ports/git.js";
 import type { EventLog } from "../ports/eventlog.js";
+import { chooseLevel, type Logger, type LogLevel } from "../ports/logger.js";
 import type { Tracker } from "../ports/tracker.js";
 import type { RunOutcome } from "../session/events.js";
 import { branchName, eventsFile, existingSpecDirName, runDir, sessionFile, specDirName } from "../session/paths.js";
+import { createRenderer } from "../session/render.js";
 import { readSpec } from "../session/spec.js";
 import { filePersist, loadSession } from "../session/store.js";
 import { createSession, markClosed, setSpecDir } from "../session/update.js";
@@ -39,9 +42,11 @@ import { formatError } from "./validate.js";
  * `issue` is the tracker's id as typed, minus a leading `#`, so `sous run #96`
  * works; any other `#` is the tracker's (`name#issue` is split by the home
  * repository alone, `entryOf`). `flow` is named with `--flow`; absent, the
- * issue's labels resolve it.
+ * issue's labels resolve it. `level` is `--log`'s, else `SOUS_LOG`'s, else
+ * `info`; `log` is the flag's name as typed, set only when it was given, so
+ * a home repository passes the flag on as the person typed it.
  */
-export type RunArgs = { issue: string; flow?: string; restart: boolean };
+export type RunArgs = { issue: string; flow?: string; restart: boolean; level: LogLevel; log?: string };
 
 export type RunDeps = {
   /** The project root (`.sous/`). */
@@ -53,9 +58,17 @@ export type RunDeps = {
   openSandbox: OpenSandbox;
   /** Asks the human a yes/no question; `--restart` is confirmed through it. */
   confirm: (question: string) => Promise<boolean>;
+  /** The output and error streams: refusals go to `err` as they are, the run's progress through a logger over both. */
   out: (line: string) => void;
   err: (line: string) => void;
   clock?: () => Date;
+  /** The time the log lines are stamped with; injectable for tests. */
+  stamp?: () => Date;
+  /**
+   * The run's logger, when the caller built it for the adapters too (`startRun`); otherwise
+   * one at the parsed level over `out` and `err`, stamped with `stamp`.
+   */
+  log?: Logger;
   pid?: number;
   isAlive?: (pid: number) => boolean;
   host?: string;
@@ -70,11 +83,13 @@ export type RunDeps = {
   engineVersion?: string;
 };
 
-export const USAGE = "usage: sous run <issue | name#issue> [--flow <name>] [--restart]";
+export const USAGE = "usage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]";
 
-export const parseRunArgs = (args: readonly string[]): RunArgs | { error: string } => {
+/** `env` is the environment `SOUS_LOG` is read from. */
+export const parseRunArgs = (args: readonly string[], env: Readonly<Record<string, string | undefined>> = process.env): RunArgs | { error: string } => {
   const positional: string[] = [];
   let flow: string | undefined;
+  let log: string | undefined;
   let repo: string | undefined;
   let restart = false;
   for (let i = 0; i < args.length; i++) {
@@ -84,6 +99,10 @@ export const parseRunArgs = (args: readonly string[]): RunArgs | { error: string
       const value = args[++i];
       if (value === undefined || value.startsWith("--") || value === "") return { error: `--flow takes a flow name\n${USAGE}` };
       flow = value;
+    } else if (arg === "--log") {
+      const value = args[++i];
+      if (value === undefined || value.startsWith("--") || value === "") return { error: `--log takes a level\n${USAGE}` };
+      log = value;
     } else if (arg === "--repo") {
       const value = args[i + 1];
       repo = value === undefined || value.startsWith("--") || value === "" ? "<name>" : (i++, value);
@@ -105,7 +124,9 @@ export const parseRunArgs = (args: readonly string[]): RunArgs | { error: string
   if (issueArg === undefined || positional.length > 1) return { error: USAGE };
   const issue = issueArg.replace(/^#/, "");
   if (issue === "") return { error: USAGE };
-  return { issue, ...(flow !== undefined ? { flow } : {}), restart };
+  const chosen = chooseLevel(log, env["SOUS_LOG"]);
+  if ("error" in chosen) return { error: `sous run: ${chosen.error}\n${USAGE}` };
+  return { issue, ...(flow !== undefined ? { flow } : {}), restart, level: chosen.level, ...(log !== undefined ? { log } : {}) };
 };
 
 /**
@@ -220,7 +241,8 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
   }
   const { root, repoRoot, git, tracker, out, err } = deps;
   const clock = deps.clock ?? (() => new Date());
-  const log: Logger = { info: out, warn: err };
+  // The run's progress; refusals are the command's answer and go to `err` as they are.
+  const log = deps.log ?? createLogger({ level: parsed.level, out, err, ...(deps.stamp !== undefined ? { clock: deps.stamp } : {}) });
 
   // Definitions written for other engines are refused by name, before validation: a newer engine's
   // settings keys would fail it with a message about the key. A missing or invalid range is refused
@@ -369,7 +391,7 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
     const sandbox = await deps.openSandbox({ repoRoot, branch: session.branch, settings, signal: abort.signal });
     // An interrupt before the segment opened leaves nothing to close.
     if (interruption !== undefined) return await interruption;
-    out(`${existing === undefined ? "starting" : "resuming"} ${issue.ref} at ${session.current} in ${sandbox.worktreePath}`);
+    log.info(`${existing === undefined ? "starting" : "resuming"} ${issue.ref} at ${session.current} in ${sandbox.worktreePath}`);
 
     // The spec travels with the branch: it is read from the worktree on every
     // start, so an amendment committed there reaches the next run, and a run
@@ -382,9 +404,10 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
       if (onBranch !== undefined) session = setSpecDir(session, specDirOf(onBranch));
     }
     const spec = readSpec(sandbox.worktreePath, session.specDir, issue);
-    out(spec.source === "file" ? `spec: ${join(session.specDir, "spec.md")}` : `spec: no ${join(session.specDir, "spec.md")}; the issue is the spec`);
+    log.info(spec.source === "file" ? `spec: ${join(session.specDir, "spec.md")}` : `spec: no ${join(session.specDir, "spec.md")}; the issue is the spec`);
 
-    const events = createFileEventLog(eventsFile(runs, issue.id));
+    // What the run prints while it proceeds is rendered from its events, so no moment is described twice.
+    const events = observedEventLog(createFileEventLog(eventsFile(runs, issue.id)), createRenderer(log));
     const runId = (deps.newId ?? randomId)();
     const resumedFrom = resumePoint(session, flow);
     const sha = await (deps.sha ?? gitShortSha(repoRoot))();
@@ -441,7 +464,7 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
       }
     }
     await endRun(final.blocked ? "blocked" : "done");
-    out(final.blocked ? `${issue.ref} blocked in ${final.current}; see the issue comment` : `${issue.ref}: ${final.current}`);
+    log.info(final.blocked ? `${issue.ref} blocked in ${final.current}; see the issue comment` : `${issue.ref}: ${final.current}`);
     return final.blocked ? 1 : 0;
   } catch (error) {
     if (interruption !== undefined) return await interruption;

@@ -17,6 +17,7 @@ import { compileCondition, compileTemplate, type Expression, type Scope } from "
 import type { Ctx, Envelope, EvalFn, EvalResult, Inputs, Issue, Prepared, PrepareFn, RunFn, Work } from "../index.js";
 import type { EventLog } from "../ports/eventlog.js";
 import type { Git } from "../ports/git.js";
+import type { Logger } from "../ports/logger.js";
 import type { Tracker } from "../ports/tracker.js";
 import type { AgentRequest, AgentResult, Sandbox } from "../ports/sandbox.js";
 import type { AgentOutcome, Event, PendingEvent } from "../session/events.js";
@@ -28,8 +29,6 @@ import { renderPrompt, retryPrompt } from "./prompt.js";
 import { shellEnv, shellEnvelope } from "./shell.js";
 import { addAgentCost, forgetPrepared, openVisit, scopeKey, stepsOf, updateVisit, type Session } from "./scope.js";
 import { validator } from "../config/schema.js";
-
-export type Logger = { info: (line: string) => void; warn: (line: string) => void };
 
 export type ExecutorPorts = {
   issue: Issue;
@@ -58,6 +57,10 @@ export type ExecutorPorts = {
   repoRoot: string;
   /** Called after every transition; `to` is a step id, `done` or `blocked`. */
   onTransition: (session: Session, to: string) => Promise<void>;
+  /**
+   * For a warning about a moment that has no event. A moment that has one
+   * is shown by rendering its event (`session/render.ts`), never written here.
+   */
   log: Logger;
   /** The run segment spans are opened in; span ids are `<runId>-<n>`. */
   runId?: string;
@@ -183,7 +186,7 @@ type Attempt = {
 };
 
 export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts): Promise<Session> => {
-  const { sandbox, git, tracker, events, persist, clock, log } = ports;
+  const { sandbox, git, tracker, events, persist, clock } = ports;
   const runId = ports.runId ?? "";
   const byId = new Map(flow.steps.map((e) => [e.id, e]));
   const compiled = new Map(flow.steps.map((e) => [e.id, compileEntry(e)]));
@@ -290,7 +293,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
         ...(error.logPath !== undefined ? { logPath: error.logPath } : {}),
       });
       await afterAgentCall(entry.id, key, error.sessionId, undefined);
-      log.warn(`${entry.id}: ${error.message}`);
       const envelope = error instanceof AgentOutputError ? invalidOutputEnvelope(error) : agentFailureEnvelope(error);
       const failureLog = error instanceof AgentOutputError ? error.message : agentFailureLog(error);
       return { envelope, ...(error.sessionId !== undefined ? { sessionId: error.sessionId } : {}), res: { ok: false, log: failureLog }, failed: true };
@@ -347,9 +349,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     session = updateVisit(session, entry.id, { prepared }, key);
     await persist(session);
     await emit({ type: "prepare.end", spanId, agent: prepared.agent, ...(prepared.reason !== undefined ? { reason: prepared.reason } : {}) });
-    const why = prepared.reason !== undefined ? `: ${prepared.reason}` : "";
-    if (prepared.agent === "never") log.info(`${entry.id}: agent skipped${why}`);
-    if (prepared.agent === "on-fail") log.info(`${entry.id}: eval first, agent only if it fails${why}`);
     return prepared;
   };
 
@@ -408,7 +407,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
 
     while (iteration < max) {
       iteration++;
-      log.info(`${entry.id}: iteration ${iteration}/${max}`);
       const a = await attempt(entry, key, inputs, iteration, nextPrompt, resumeSession, prepared);
       await recordOutput(entry.id, key, iteration, a.envelope, a.res, a.sessionId);
       last = { res: a.res, ...(a.failed ? {} : { envelope: a.envelope }), ...withPrepared, iteration, exhausted: false };
@@ -434,10 +432,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     }
     if (step.run.kind !== "module") throw new SousError(`${entry.id}: not a module or shell step`);
     const run = await importDefault<RunFn>(step.run.module);
-    const envelope = await withWrites(async (ctx) => (await run(ctx, inputs)) ?? undefined);
-    // What a code step did (`merge: squashed …, pushed main to origin`) is a line of the run's output, which `sous watch` passes on.
-    if (envelope !== undefined && envelope.summary.trim() !== "") log.info(envelope.summary.trim());
-    return envelope;
+    return withWrites(async (ctx) => (await run(ctx, inputs)) ?? undefined);
   };
 
   const runDeterministic = async (entry: LoadedEntry, key: string, inputs: Inputs): Promise<VisitResult> => {
@@ -465,7 +460,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     const record = session.scopes[key]?.[entry.id];
     const fresh = mode === "first" && record?.prepared === undefined;
     if (fresh || record === undefined) session = openVisit(session, entry.id, key);
-    log.info(`${entry.id}: start${fresh ? "" : " (re-entry)"}`);
     // The spec is the worktree's at the moment the visit starts: a step that
     // wrote it, or a human during `blocked`, is seen by the steps after.
     deps.spec = ports.spec(session.specDir);
@@ -488,7 +482,6 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     if (byId.has(next)) session = forgetPrepared(session, next);
     await persist(session);
     await ports.onTransition(session, next);
-    log.info(`${entry.id} -> ${next}`);
 
     if (next === DONE || next === BLOCKED) break;
   }

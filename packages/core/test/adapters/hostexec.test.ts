@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createHostExec } from "../../src/adapters/hostexec.js";
 import { InterruptedError } from "../../src/exec/errors.js";
+import { fakeLogger } from "../fakes/logger.js";
 
 /** Whether a process with this pid still runs. */
 const alive = (pid: number): boolean => {
@@ -107,5 +108,16 @@ describe("host exec", () => {
     await expect(call).rejects.toBe(reason);
     await until(() => !alive(grandchild ?? 0));
     await expect(exec("echo never")).rejects.toBe(reason);
+  });
+
+  it("logs one trace line per command, naming the command and the working directory", async () => {
+    const log = fakeLogger();
+    const exec = createHostExec({ cwd: dir, env: process.env, log });
+    await exec("echo hi");
+    await exec(["true"], { cwd: "/" });
+    expect(log.all).toEqual([
+      ["trace", `exec echo hi (in ${dir})`],
+      ["trace", "exec true (in /)"],
+    ]);
   });
 });

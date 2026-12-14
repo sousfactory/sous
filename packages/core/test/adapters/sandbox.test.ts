@@ -21,6 +21,7 @@ import type { AgentRequest } from "../../src/ports/sandbox.js";
 import { createGit } from "../../src/adapters/git.js";
 import { fakeGit } from "../fakes/git.js";
 import { tempRepo, type TempRepo } from "../helpers/repo.js";
+import { fakeLogger } from "../fakes/logger.js";
 
 describe("sandbox helpers", () => {
   it("derives the worktree path from the branch under .sous/worktrees, slashes as dashes", () => {
@@ -135,6 +136,21 @@ describe("createRunAgent", () => {
     expect(log).toMatch(/^\n--- Run started: \d{4}-/);
     expect(log).toContain("working\nBash(./gradlew test)\n");
     expect(log).not.toContain('"type":"assistant"');
+  });
+
+  it("logs the provider, model and resumed session at debug before the call, and each agent log line at trace as it is written", async () => {
+    const { exec } = scripted(streaming([init("s1"), assistant("working", { name: "Bash", input: { command: "./gradlew test" } }), assistant(tagged(JSON.stringify(work)))]));
+    const log = fakeLogger();
+    await createRunAgent({ exec, idleTimeoutSeconds: 60, log })(request({ resumeSession: "s0" }));
+    expect(log.lines.debug).toEqual(["agent claude claude-x, resuming session s0"]);
+    const written = (await readFile(first, "utf8")).split("\n").filter((l) => l !== "" && !l.startsWith("--- Run started"));
+    expect(log.lines.trace).toEqual(written);
+    expect(log.lines.trace).toEqual(["working", "Bash(./gradlew test)", "thinking…", `<result>${JSON.stringify(work)}</result>`]);
+    expect([...log.lines.error, ...log.lines.warn, ...log.lines.info]).toEqual([]);
+
+    const fresh = fakeLogger();
+    await createRunAgent({ exec: scripted(streaming([init("s1"), assistant(tagged(JSON.stringify(work)))])).exec, idleTimeoutSeconds: 60, log: fresh })(request());
+    expect(fresh.lines.debug).toEqual(["agent claude claude-x"]);
   });
 
   it("resumes the request's session through the provider's command", async () => {
@@ -390,6 +406,15 @@ describe("openSandbox (real repository)", () => {
     await rm(join(first.worktreePath, "scratch.txt"));
     await second.close();
     expect(await repo.git(["worktree", "list", "--porcelain"])).not.toContain(first.worktreePath);
+  });
+
+  it("hands its logger to the host exec, so each command shows at trace with the worktree", async () => {
+    const log = fakeLogger();
+    const sandbox = await createOpenSandbox(createGit(undefined, { log }), { log })({ repoRoot, branch: "feature/9-x", settings: DEFAULT_SETTINGS });
+    await sandbox.exec("true");
+    expect(log.lines.trace).toContain(`exec true (in ${sandbox.worktreePath})`);
+    expect(log.lines.trace.some((l) => l.startsWith("git worktree add "))).toBe(true);
+    expect([...log.lines.error, ...log.lines.warn, ...log.lines.info, ...log.lines.debug]).toEqual([]);
   });
 
   it("closes a sandbox whose worktree directory is already gone without running anything", async () => {

@@ -7,6 +7,33 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ## Unreleased
 
+### Added
+
+- **`sous run` has log levels.** `--log quiet|error|warn|info|debug|trace`,
+  or `SOUS_LOG` without the flag, `info` without either. What the run
+  prints is rendered from its events: at `info` one line per step start,
+  one per transition with its duration and cost (a step without an agent
+  shows its summary there) and one end line; a blocked or interrupted
+  run is a warning, a crash an error, so `--log quiet` still shows a run
+  that needs a human. `debug` adds the iterations, summaries, eval and
+  `prepare` verdicts, each tracker request (`gh issue view 83`,
+  `bd update bd-a3f8`) and each agent process with its provider, model
+  and resumed session; `trace` adds every git and host command with its
+  working directory and each line the agent writes to its log, as it is
+  written. Every line starts with the local date and time;
+  warnings and errors go to stderr. A home repository passes `--log` on
+  to the entry's run. `sous-factory/testing` exports `fakeLogger` beside
+  `silentLog`.
+- **`sous watch` shows a run's progress.** It takes `--log` and
+  `SOUS_LOG` like `sous run` and prints, for each run it started, the
+  lines `sous run` would print at the same level, read from the run's
+  events once a second and each prefixed with the issue
+  (`#83 implement -> review (4 min, $2.10)`). Its own lines have levels:
+  started and skipped at `info`, a failed run and a second crash at
+  `warn`, a poll that started nothing at `debug`, so an idle daemon at
+  `info` is silent. The run's stdout is no longer read; the `pushed`
+  line shows on the merge step's transition line.
+
 ### Changed
 
 - **The plan phase asks its rounds through AskUserQuestion.** Where the

@@ -98,7 +98,7 @@ describe("sous run and sous watch from the command line", () => {
       await entry("a", []);
       await entry("b", []);
       expect(await startRun(["42", "--repo", "b"], deps())).toBe(2);
-      expect(err).toEqual(["sous run: --repo is gone; name the entry with the issue: sous run b#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]"]);
+      expect(err).toEqual(["sous run: --repo is gone; name the entry with the issue: sous run b#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]"]);
     });
 
     it("sous run reports a usage error or --repo before any entry's settings load, even a broken one", async () => {
@@ -108,8 +108,8 @@ describe("sous run and sous watch from the command line", () => {
       expect(await startRun(["--bogus"], deps())).toBe(2);
       expect(await startRun(["42", "--repo", "b"], deps())).toBe(2);
       expect(err).toEqual([
-        "unknown option --bogus\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]",
-        "sous run: --repo is gone; name the entry with the issue: sous run b#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]",
+        "unknown option --bogus\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]",
+        "sous run: --repo is gone; name the entry with the issue: sous run b#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]",
       ]);
     });
 

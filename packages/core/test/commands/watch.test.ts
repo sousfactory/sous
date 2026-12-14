@@ -5,8 +5,9 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { liveLocks, lockPath, locksDir } from "../../src/commands/lock.js";
 import type { SignalHandler } from "../../src/commands/run.js";
-import { createWatcher, engineCommandOf, parseWatchArgs, spawnChild, watchCommand, watchLockPath, watchReposOf, type ChildExit, type Spawn, type WatchDeps, type WatchRepo } from "../../src/commands/watch.js";
+import { createWatcher, engineCommandOf, parseWatchArgs, spawnChild, USAGE, watchCommand, watchLockPath, watchReposOf, type ChildExit, type Spawn, type WatchDeps, type WatchRepo } from "../../src/commands/watch.js";
 import type { Issue } from "../../src/ports/tracker.js";
+import { fakeLogger } from "../fakes/logger.js";
 import { fakeTracker, issue, type FakeTracker } from "../fakes/tracker.js";
 
 type FakeChild = {
@@ -16,7 +17,6 @@ type FakeChild = {
   env: Record<string, string>;
   pid: number;
   signals: string[];
-  output: (line: string) => void;
   exit: (result: Partial<ChildExit>) => void;
 };
 
@@ -33,7 +33,6 @@ const fakeSpawn = () => {
       env: { ...options.env },
       pid: 1000 + children.length,
       signals: [],
-      output: options.onOutput,
       exit: (result) => resolve({ code: 0, signal: null, stderr: "", ...result }),
     };
     children.push(child);
@@ -59,39 +58,52 @@ const ready = (id: string, labels: string[] = ["type:task"]): Issue => issue({ i
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe("parseWatchArgs", () => {
-  it("defaults to a 60 second interval and takes --interval and --once", () => {
-    expect(parseWatchArgs([])).toEqual({ once: false, intervalSeconds: 60 });
-    expect(parseWatchArgs(["--interval", "5", "--once"])).toEqual({ once: true, intervalSeconds: 5 });
+  it("defaults to a 60 second interval at info and takes --interval and --once", () => {
+    expect(parseWatchArgs([], {})).toEqual({ once: false, intervalSeconds: 60, level: "info" });
+    expect(parseWatchArgs(["--interval", "5", "--once"], {})).toEqual({ once: true, intervalSeconds: 5, level: "info" });
   });
 
   it("refuses a non-positive interval, a stray argument and unknown options", () => {
-    for (const args of [["--interval", "0"], ["--interval"], ["--interval", "x"], ["7"], ["--fast"]]) expect(parseWatchArgs(args)).toHaveProperty("error");
+    for (const args of [["--interval", "0"], ["--interval"], ["--interval", "x"], ["7"], ["--fast"], ["--log"]]) expect(parseWatchArgs(args, {})).toHaveProperty("error");
+  });
+
+  it("takes --log, else SOUS_LOG, with quiet as warn", () => {
+    expect(parseWatchArgs(["--log", "debug"], {})).toMatchObject({ level: "debug" });
+    expect(parseWatchArgs([], { SOUS_LOG: "trace" })).toMatchObject({ level: "trace" });
+    expect(parseWatchArgs(["--log", "quiet"], { SOUS_LOG: "trace" })).toMatchObject({ level: "warn" });
+  });
+
+  it("refuses an unknown level in the flag or the variable with the usage line and the known names", () => {
+    for (const [args, env] of [[["--log", "loud"], {}], [[], { SOUS_LOG: "loud" }]] as const) {
+      const parsed = parseWatchArgs(args, env);
+      expect(parsed).toHaveProperty("error", expect.stringContaining("quiet, error, warn, info, debug, trace"));
+      expect(parsed).toHaveProperty("error", expect.stringContaining(USAGE));
+    }
   });
 });
 
 describe("spawnChild", () => {
   afterEach(() => vi.unstubAllEnvs());
 
-  it("starts a run with SOUS_ROOT at the repository's .sous instead of the daemon's; passes its stdout lines on", async () => {
+  it("starts a run with SOUS_ROOT at the repository's .sous instead of the daemon's; keeps its stderr, ignores its stdout", async () => {
     vi.stubEnv("SOUS_ROOT", "/the/daemon/.sous");
     vi.stubEnv("SOUS_WATCH_TEST", "kept");
-    const lines: string[] = [];
-    const child = spawnChild(process.execPath, ["-e", "console.log(`root=${process.env.SOUS_ROOT ?? 'unset'}`); console.log(`other=${process.env.SOUS_WATCH_TEST}`)"], { cwd: tmpdir(), env: { SOUS_ROOT: "/the/repo/.sous" }, onOutput: (line) => lines.push(line) });
-    expect(await child.exited).toMatchObject({ code: 0 });
-    expect(lines).toEqual(["root=/the/repo/.sous", "other=kept"]);
+    const child = spawnChild(process.execPath, ["-e", "console.log('progress'); console.error(`root=${process.env.SOUS_ROOT ?? 'unset'}`); console.error(`other=${process.env.SOUS_WATCH_TEST}`)"], { cwd: tmpdir(), env: { SOUS_ROOT: "/the/repo/.sous" } });
+    const exit = await child.exited;
+    expect(exit).toMatchObject({ code: 0 });
+    expect(exit.stderr).toBe("root=/the/repo/.sous\nother=kept\n");
   });
 
   it("delivers the forwarded signal to the process the wrapper started, not only to the wrapper", async () => {
     const dir = await mkdtemp(join(tmpdir(), "sous-signal-"));
     const record = join(dir, "interrupted");
-    const run = `process.on("SIGINT", () => { require("node:fs").writeFileSync(${JSON.stringify(record)}, "SIGINT"); process.exit(130); }); console.log("ready"); setInterval(() => undefined, 1000);`;
+    const readyFile = join(dir, "ready");
+    const run = `process.on("SIGINT", () => { require("node:fs").writeFileSync(${JSON.stringify(record)}, "SIGINT"); process.exit(130); }); require("node:fs").writeFileSync(${JSON.stringify(readyFile)}, ""); setInterval(() => undefined, 1000);`;
     // Like `.sous/sous`: a shell that starts node without exec, so node is the wrapper's child.
     await writeFile(join(dir, "wrapper.sh"), `#!/bin/sh\n"${process.execPath}" -e '${run}'\necho "after"\n`);
-    let started!: () => void;
-    const isReady = new Promise<void>((resolve) => (started = resolve));
-    const child = spawnChild("/bin/sh", [join(dir, "wrapper.sh")], { cwd: dir, onOutput: (line) => (line === "ready" ? started() : undefined) });
+    const child = spawnChild("/bin/sh", [join(dir, "wrapper.sh")], { cwd: dir });
     try {
-      await isReady;
+      await vi.waitFor(() => expect(existsSync(readyFile)).toBe(true), { timeout: 3000 });
       child.kill("SIGINT");
       await Promise.race([child.exited, new Promise((resolve) => setTimeout(resolve, 3000))]);
       expect(existsSync(record)).toBe(true);
@@ -139,6 +151,8 @@ describe("sous watch", () => {
     isAlive: (pid) => alive.has(pid),
     out: (line) => out.push(line),
     err: (line) => err.push(line),
+    // The daemon's lines at info and above, unstamped, beside its failures' plain ones.
+    log: { error: (line) => out.push(line), warn: (line) => out.push(line), info: (line) => out.push(line), debug: () => undefined, trace: () => undefined },
     engineVersion: "0.9.0",
     ...overrides,
   });
@@ -271,12 +285,21 @@ describe("sous watch", () => {
     ]);
   });
 
-  it("forwards a run's push line", async () => {
-    seed(ready("7"));
-    await createWatcher(deps()).pass();
-    spawned.children[0]?.output("merge: squashed feature/7-x into main as abc1234, pushed main to origin");
-    spawned.children[0]?.output("implement: iteration 1");
-    expect(out.slice(1)).toEqual(["#7: merge: squashed feature/7-x into main as abc1234, pushed main to origin"]);
+  it("logs its own lines at their levels: started and skipped at info, a failed exit at warn, a poll that started nothing at debug", async () => {
+    seed(ready("7"), ready("8"));
+    const log = fakeLogger();
+    const watcher = createWatcher(deps({ log }));
+    await watcher.pass();
+    spawned.children[0]?.exit({ code: 1, stderr: "boom\n" });
+    await watcher.idle();
+    expect(log.all).toEqual([
+      ["info", `#7: started sous run 7 --flow task (pid 1000, /usr/bin/node /engine/cli.js in ${repoRoot})`],
+      ["warn", "#7: sous run 7 --flow task exited with 1: boom"],
+    ]);
+    await watcher.pass();
+    expect(log.all.slice(2)).toEqual([["info", "#7 skipped: still sous:ready after its run exited; change its labels to start it again"], ["info", expect.stringMatching(/^#8: started /)]]);
+    await watcher.pass();
+    expect(log.all.slice(4)).toEqual([["debug", `polled local ${join(root, "issues")}: started nothing`]]);
   });
 
   it("reruns a running issue with a stale lock once, removing the lock; a second crash blocks it with the log folder", async () => {

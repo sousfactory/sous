@@ -15,6 +15,7 @@ import { repoEntries, repoNameOf, repoNameProblems, sameLocationProblems, tracke
 import { messageOf } from "./config/schema.js";
 import { loadSettings, requiredTracker, SETTINGS_FILE, type Settings } from "./config/settings.js";
 import { SousError } from "./exec/errors.js";
+import type { Logger } from "./ports/logger.js";
 import type { Tracker } from "./ports/tracker.js";
 import { PROJECT_DIR, repoRootOf } from "./root.js";
 import { loadTracker } from "./tracker.js";
@@ -47,7 +48,7 @@ const listerOf = (name: string, root: string, settings: Settings): Lister => {
 };
 
 /** The entry at `root`, or why its settings or its tracker failed while it was built. */
-const builtOf = async (name: string, root: string): Promise<LookupEntry | (BrokenEntry & { error: unknown })> => {
+const builtOf = async (name: string, root: string, log?: Logger): Promise<LookupEntry | (BrokenEntry & { error: unknown })> => {
   const repoRoot = repoRootOf(root);
   let settings: Settings;
   let lister: Lister;
@@ -58,7 +59,7 @@ const builtOf = async (name: string, root: string): Promise<LookupEntry | (Broke
     return { name, root, repoRoot, reason: messageOf(error), error };
   }
   try {
-    const tracker = await loadTracker(settings, { root, repoRoot, runsDir: resolve(root, settings.runsDir) });
+    const tracker = await loadTracker(settings, { root, repoRoot, runsDir: resolve(root, settings.runsDir) }, log);
     return { ...lister, root, repoRoot, tracker };
   } catch (error) {
     return { name, root, repoRoot, reason: messageOf(error), lister, error };
@@ -71,9 +72,10 @@ const builtOf = async (name: string, root: string): Promise<LookupEntry | (Broke
  * under one name, or on one tracker without `shared: true` in both, are
  * refused. `only` names the one entry to load (`sous run name#issue`): the
  * others are neither read nor judged, so a broken one does not stop it.
+ * `log` is handed to the trackers, which log their requests at `debug`.
  */
-export const lookupOf = (root: string, exec?: Exec, engineVersion: string = ENGINE_VERSION, only?: string): Promise<Lookup> =>
-  lookupWith(root, exec, engineVersion, only, false);
+export const lookupOf = (root: string, exec?: Exec, engineVersion: string = ENGINE_VERSION, only?: string, log?: Logger): Promise<Lookup> =>
+  lookupWith(root, exec, engineVersion, only, false, log);
 
 /**
  * The lookup `sous status` shows: `lookupOf`'s, except that an entry whose
@@ -83,13 +85,13 @@ export const lookupOf = (root: string, exec?: Exec, engineVersion: string = ENGI
 export const overviewLookupOf = (root: string, exec?: Exec, engineVersion: string = ENGINE_VERSION): Promise<Lookup> =>
   lookupWith(root, exec, engineVersion, undefined, true);
 
-const lookupWith = async (root: string, exec: Exec | undefined, engineVersion: string, only: string | undefined, tolerant: boolean): Promise<Lookup> => {
+const lookupWith = async (root: string, exec: Exec | undefined, engineVersion: string, only: string | undefined, tolerant: boolean, log?: Logger): Promise<Lookup> => {
   const file = join(root, SETTINGS_FILE);
   const settings = loadSettings(file);
   const entries = repoEntries(root, settings);
   const broken: BrokenEntry[] = [];
   const build = async (name: string, projectRoot: string, wrap: (error: unknown) => unknown): Promise<LookupEntry[]> => {
-    const built = await builtOf(name, projectRoot);
+    const built = await builtOf(name, projectRoot, log);
     if (!("reason" in built)) return [built];
     if (!tolerant) throw wrap(built.error);
     const { error: _, ...entry } = built;

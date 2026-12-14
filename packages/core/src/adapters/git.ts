@@ -2,6 +2,7 @@
 import { access, mkdir } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Commit, Git } from "../ports/git.js";
+import { silentLogger, type Logger } from "../ports/logger.js";
 import { exec as defaultExec, ExecError, must, type Exec } from "./exec.js";
 
 const exists = (path: string): Promise<boolean> =>
@@ -12,8 +13,17 @@ const exists = (path: string): Promise<boolean> =>
 
 const lines = (out: string): string[] => out.split("\n").filter((l) => l.length > 0);
 
-export const createGit = (exec: Exec = defaultExec): Git => {
-  const git = (cwd: string, args: readonly string[]) => exec("git", args, { cwd });
+export type GitOptions = {
+  /** Each git command at `trace`, with its arguments and working directory. */
+  log?: Logger;
+};
+
+export const createGit = (exec: Exec = defaultExec, { log = silentLogger }: GitOptions = {}): Git => {
+  /** The one place a git command starts, and so the one that logs it. */
+  const git = (cwd: string, args: readonly string[]) => {
+    log.trace(`git ${args.join(" ")} (in ${cwd})`);
+    return exec("git", args, { cwd });
+  };
   const run = async (cwd: string, args: readonly string[]) => must(await git(cwd, args), `git ${args[0]}`);
   const succeeds = async (cwd: string, args: readonly string[]) => (await git(cwd, args)).code === 0;
 

@@ -29,6 +29,7 @@ import { AgentOutputError, AgentProcessError, interruptedBy } from "../exec/erro
 import { invalidOutputPrompt } from "../exec/prompt.js";
 import type { ExecOptions, ExecResult } from "../index.js";
 import type { Git } from "../ports/git.js";
+import { silentLogger, type Logger } from "../ports/logger.js";
 import type { AgentRequest, AgentResult, Sandbox, ToolCall } from "../ports/sandbox.js";
 import { PROJECT_DIR } from "../root.js";
 import type { TokenUsage } from "../session/events.js";
@@ -118,13 +119,15 @@ export const formatToolArgs = (input: Record<string, unknown>): string => {
  * tool call (`Bash(./gradlew test)`), and the failure when the process
  * fails. The raw stream is not kept.
  */
-const openLog = (path: string): { line: (text: string) => void; close: () => Promise<void> } => {
+const openLog = (path: string, logger: Logger): { line: (text: string) => void; close: () => Promise<void> } => {
   const stream: WriteStream = createWriteStream(path, { flags: "a" });
   stream.on("error", () => undefined);
   stream.write(`\n--- Run started: ${new Date().toISOString()} ---\n`);
   return {
     line: (text) => {
       stream.write(text.endsWith("\n") ? text : `${text}\n`);
+      // Each line as it is written, so `--log trace` follows the agent live.
+      for (const line of text.split("\n")) if (line !== "") logger.trace(line);
     },
     close: () => new Promise((resolve) => stream.end(resolve)),
   };
@@ -190,12 +193,14 @@ export type RunAgentDeps = {
   signal?: AbortSignal;
   /** `AGENT_FINISH_GRACE_MS` unless given; not a setting, a test shortens it. */
   finishGraceMs?: number;
+  /** Each agent process at `debug` (provider, model, resumed session) before it starts, each line of its log at `trace`. */
+  log?: Logger;
 };
 
 type Call = { output: string; sessionId: string | undefined; usage: TokenUsage | undefined; costUsd: number | undefined; tools: ToolCall[]; stopped: boolean };
 
 export const createRunAgent =
-  ({ exec, idleTimeoutSeconds, signal, finishGraceMs = AGENT_FINISH_GRACE_MS }: RunAgentDeps) =>
+  ({ exec, idleTimeoutSeconds, signal, finishGraceMs = AGENT_FINISH_GRACE_MS, log: logger = silentLogger }: RunAgentDeps) =>
   async (req: AgentRequest): Promise<AgentResult> => {
     const provider = selectAgent(req.agent);
     await mkdir(dirname(req.logPath), { recursive: true });
@@ -203,7 +208,8 @@ export const createRunAgent =
     /** One agent process; an aborted one fails with `InterruptedError`, any other failure with `AgentProcessError`. */
     const call = async (prompt: string, resumeSession: string | undefined, path: string): Promise<Call> => {
       const command = provider.buildCommand({ model: req.agent.model, prompt, ...(resumeSession !== undefined ? { resumeSession } : {}) });
-      const log = openLog(path);
+      logger.debug(`agent ${provider.name} ${req.agent.model}${resumeSession !== undefined ? `, resuming session ${resumeSession}` : ""}`);
+      const log = openLog(path, logger);
       const stream = collect(provider, log);
       const fail = async (message: string, exitCode?: number): Promise<never> => {
         log.line(message);
@@ -298,15 +304,20 @@ export const createSandboxExec =
     return result;
   };
 
+export type SandboxAdapterOptions = {
+  /** Handed to the host exec and the agent runner, which log their commands and the agent's lines. */
+  log?: Logger;
+};
+
 export const createOpenSandbox =
-  (git: Git): OpenSandbox =>
+  (git: Git, { log }: SandboxAdapterOptions = {}): OpenSandbox =>
   async ({ repoRoot, branch, settings, signal }) => {
     const worktreePath = await worktreeFor(git, repoRoot, branch, settings.baseBranch);
-    const exec = createHostExec({ cwd: worktreePath, env: process.env, ...(signal !== undefined ? { signal } : {}) });
+    const exec = createHostExec({ cwd: worktreePath, env: process.env, ...(signal !== undefined ? { signal } : {}), ...(log !== undefined ? { log } : {}) });
     return {
       worktreePath,
       branch,
-      runAgent: createRunAgent({ exec, idleTimeoutSeconds: settings.idleTimeoutSeconds, ...(signal !== undefined ? { signal } : {}) }),
+      runAgent: createRunAgent({ exec, idleTimeoutSeconds: settings.idleTimeoutSeconds, ...(signal !== undefined ? { signal } : {}), ...(log !== undefined ? { log } : {}) }),
       exec: createSandboxExec(exec, signal),
       /**
        * A worktree with changes of any kind, untracked files included, is kept.

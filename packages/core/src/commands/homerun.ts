@@ -172,7 +172,8 @@ export const homeRunCommand = async (args: readonly string[], deps: HomeRunDeps)
   const refusal = unrunnableReason(name, path, version);
   if (refusal !== undefined) return fail(refusal);
   const root = join(path, PROJECT_DIR);
-  const own = [issue.id, ...(parsed.flow !== undefined ? ["--flow", parsed.flow] : []), ...(parsed.restart ? ["--restart"] : [])];
+  // `SOUS_LOG` reaches the engine through the environment it inherits; a `--log` typed here is passed on as typed.
+  const own = [issue.id, ...(parsed.flow !== undefined ? ["--flow", parsed.flow] : []), ...(parsed.restart ? ["--restart"] : []), ...(parsed.log !== undefined ? ["--log", parsed.log] : [])];
   // Picked through a shared tracker: the label chose the entry, so the line names the tracker it came from.
   const start = `${issue.ref}: running in ${name}${listedBy.shared ? ` (${listedBy.location.at})` : ""}`;
   if (resolve(root) === resolve(deps.root)) {

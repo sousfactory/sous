@@ -170,7 +170,7 @@ describe("sous run in a home repository", () => {
     await listed("a");
     await listed("b");
     expect(await run(["a#"])).toBe(2);
-    expect(err).toEqual(["usage: sous run <issue | name#issue> [--flow <name>] [--restart]"]);
+    expect(err).toEqual(["usage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]"]);
   });
 
   it("refuses a number several trackers hold, naming the qualified form for each entry, and starts nothing", async () => {
@@ -190,6 +190,18 @@ describe("sous run in a home repository", () => {
     own("b").issues.set("42", issue({ id: "42", labels: ["type:task"] }));
     expect(await run(["a#42", "--flow", "walk"])).toBe(0);
     expect(children.map(({ args, cwd, env }) => ({ args, cwd, root: env["SOUS_ROOT"] }))).toEqual([{ args: ["/engine/cli.js", "run", "42", "--flow", "walk"], cwd: a.repoRoot, root: a.root }]);
+  });
+
+  it("passes --log on to the engine it spawns as typed, and leaves SOUS_LOG to the environment the child inherits", async () => {
+    const a = await listed("a");
+    own("a").issues.set("42", issue({ id: "42", labels: ["type:task"] }));
+    own("a").issues.set("43", issue({ id: "43", labels: ["type:task"] }));
+    expect(await run(["a#42", "--log", "quiet", "--flow", "walk"])).toBe(0);
+    expect(await run(["a#43", "--flow", "walk"])).toBe(0);
+    expect(children.map(({ args, cwd }) => ({ args, cwd }))).toEqual([
+      { args: ["/engine/cli.js", "run", "42", "--flow", "walk", "--log", "quiet"], cwd: a.repoRoot },
+      { args: ["/engine/cli.js", "run", "43", "--flow", "walk"], cwd: a.repoRoot },
+    ]);
   });
 
   it("name#issue still refuses a label naming an entry on another tracker, which could not find the issue", async () => {
@@ -295,7 +307,7 @@ describe("sous run in a home repository", () => {
     await listed("b");
     expect(await run(["42", "--repo", "a"])).toBe(2);
     expect(children).toEqual([]);
-    expect(err).toEqual(["sous run: --repo is gone; name the entry with the issue: sous run a#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart]"]);
+    expect(err).toEqual(["sous run: --repo is gone; name the entry with the issue: sous run a#42\nusage: sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]"]);
   });
 
   it("runs an issue routed to the home repository itself in this process, never spawning itself again", async () => {

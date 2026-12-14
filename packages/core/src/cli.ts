@@ -16,11 +16,14 @@ const USAGE = `usage:
                                         --starter: a bundled starter, default (the delivery flows, /sous-plan) or minimal (the bench flow
                                         and /sous-run, to write your own), or a folder; default without it;
                                         --no-install: definitions only, no wrapper, no npm install, for a home repository's engine
-  sous run <issue | name#issue> [--flow <name>] [--restart]
+  sous run <issue | name#issue> [--flow <name>] [--restart] [--log <level>]
                                         validate, then start or resume a run; the flow from the issue's labels unless named;
+                                        --log: quiet, error, warn, info, debug or trace; SOUS_LOG without it, info without that;
                                         in a home repository, the issue is looked up in the entries' trackers and runs
                                         where sous watch would run it; name#issue asks entry name's tracker alone
-  sous watch [--once] [--interval <s>]  start ready issues unattended, one run per repository at a time
+  sous watch [--once] [--interval <s>] [--log <level>]
+                                        start ready issues unattended, one run per repository at a time, showing each
+                                        run's progress at --log's level as sous run would
   sous status [<issue>] [--json]        without an issue: the factory overview (entries, trackers, daemon, run viewer,
                                         the issues that need attention); with one: session facts and the timeline;
                                         --json: the same facts as one JSON document

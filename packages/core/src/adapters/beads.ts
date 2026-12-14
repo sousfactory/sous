@@ -14,6 +14,7 @@ import { appendFile, mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { SousError } from "../exec/errors.js";
 import { byId, commentEntry, IssueNotFoundError, isQualifiedRef, kindOfLabels, matchesList, parseComments, stateLabels, unsupportedQualifiedRef, swapStateLabel, type Tracker, type Issue, type IssueKind } from "../ports/tracker.js";
+import { silentLogger, type Logger } from "../ports/logger.js";
 import { safeId } from "../session/paths.js";
 import { exec as defaultExec, type Exec } from "./exec.js";
 
@@ -67,10 +68,24 @@ const typeOf = (kind: IssueKind): string => (kind === "feature" ? "epic" : kind)
 const blocksOf = (bead: Bead): string[] =>
   (bead.dependencies ?? []).filter((d) => (d.dependency_type ?? d.type) === "blocks").map((d) => d.id ?? d.depends_on_id ?? "").filter((b) => b !== "");
 
-export type BeadsOptions = { dir: string; cwd: string; labelPrefix?: string; exec?: Exec; clock?: () => Date };
+/** bd's global flags that take a value, written before the verb. */
+const GLOBAL_VALUE_FLAGS = new Set(["--actor", "--db"]);
 
-export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defaultExec, clock = () => new Date() }: BeadsOptions): Tracker => {
+/** A request as its diagnostic line names it: the verb and the issue, global flags left out (`bd update bd-a3f8`, `bd dep add bd-1`). */
+export const requestLine = (args: readonly string[]): string => {
+  let i = 0;
+  while (i < args.length && (args[i] ?? "").startsWith("-")) i += GLOBAL_VALUE_FLAGS.has(args[i] ?? "") ? 2 : 1;
+  const words: string[] = [];
+  for (; i < args.length && words.length < 3 && !(args[i] ?? "").startsWith("-"); i++) words.push(args[i] ?? "");
+  return `bd ${words.join(" ")}`;
+};
+
+/** `log`: each bd request at `debug`, by its verb and issue. */
+export type BeadsOptions = { dir: string; cwd: string; labelPrefix?: string; exec?: Exec; clock?: () => Date; log?: Logger };
+
+export const createBeadsTracker = ({ dir, cwd, labelPrefix = "sous", exec = defaultExec, clock = () => new Date(), log = silentLogger }: BeadsOptions): Tracker => {
   const bd = async (args: readonly string[]): Promise<string> => {
+    log.debug(requestLine(args));
     const result = await exec("bd", args, { cwd });
     if (result.code !== 0) throw new SousError(`beads: bd ${args.slice(0, 2).join(" ")} failed (exit ${result.code}): ${result.stderr.trim() || result.stdout.trim()}`);
     return result.stdout;
