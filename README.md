@@ -81,6 +81,29 @@ steps:
       - to: done                           # done and blocked are the only exits
 ```
 
+Behind `uses: implement` is a folder with a `step.yaml`; the flow's `with:`
+keys are its inputs:
+
+```yaml
+# .sous/steps/implement/step.yaml
+name: implement
+inputs:                                    # what the flow passes in with `with:`
+  task:       { required: true, description: "title and body of the work item" }
+  divergence: { required: true, description: "where check-issue found the code contradicting it" }
+
+run:
+  prompt: prompt.md                        # the agent's task, Markdown with {{task}} placeholders
+  output:                                  # the JSON the agent must answer with
+    type: object
+    required: [filesTouched, testsRun]
+    properties:
+      filesTouched: { type: array, items: { type: string } }
+      testsRun:     { type: array, items: { type: string } }
+
+eval: ../verify/eval.ts                    # judges the result: the project's checks, { ok, log }
+maxIterations: 3                           # a failed eval retries in the same session
+```
+
 One issue goes through it like this:
 
 ```sh
