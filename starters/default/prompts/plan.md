@@ -243,6 +243,13 @@ accepts it; facts are looked up, not asked; until shared understanding)
 and the `domain-modeling` skill (challenge terms, probe with scenarios,
 cross-check the code).
 
+Put each round through the AskUserQuestion tool where the agent has one:
+a round is one call of at most four questions, each with its recommended
+answer as the first option, marked `(Recommended)`, and the alternatives
+as the others; the human's free text comes through the tool's own "Other".
+A frontier of more than four continues in the next call. Without the
+tool, the skill's numbered text format.
+
 - Grill the intent from the issue body and the conversation until the design
   is crisp. Resolve every open question now; the run phase is headless and
   nobody answers questions there. In amend mode, grill the new scope only.

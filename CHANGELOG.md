@@ -9,6 +9,13 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Changed
 
+- **The plan phase asks its rounds through AskUserQuestion.** Where the
+  agent has the tool, `/sous-plan` puts each grilling round through it,
+  at most four questions per call with the recommended answer as the
+  first option, so the human answers one question after the other with
+  the choices in front of them; without the tool the vendored skill's
+  numbered text format stays. The vendored `grilling` skill is unchanged.
+
 - **`/sous-setup` asks which starter to install.** Before `init` it
   offers `default` (the plan-and-deliver loop, recommended) or `minimal`
   (the start for writing your own flows) and runs `npx sous init

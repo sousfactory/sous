@@ -262,11 +262,13 @@ describe("the prompts agree with the vendored skills' wording", () => {
     expect(text).toMatch(/Never `git merge --abort`/);
   });
 
-  it("plan.md grills in rounds, maps no Skill tool call to a file and reads an older CONTEXT.md as the glossary", () => {
+  it("plan.md grills in rounds through AskUserQuestion where the agent has it, maps no Skill tool call to a file and reads an older CONTEXT.md as the glossary", () => {
     const text = flat(plan);
     expect(text).not.toMatch(/one question at a time/);
     expect(text).toMatch(/in rounds/);
     expect(text).toMatch(/worded so "yes" accepts it/);
+    expect(text).toMatch(/Put each round through the AskUserQuestion tool where the agent has one: a round is one call of at most four questions/);
+    expect(text).toMatch(/Without the tool, the skill's numbered text format/);
     expect(text).not.toMatch(/call the Skill tool with its name|by slash command/);
     expect(text).toMatch(/installed by `sous init` from `\.sous\/skills\/INSTALL`/);
     expect(text).toMatch(/Where `GLOSSARY\.md` \(`GLOSSARY-MAP\.md`\) is missing and the old file exists, read the old file as the glossary/);
