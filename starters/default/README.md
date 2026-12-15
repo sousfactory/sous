@@ -24,7 +24,7 @@ Three flows:
 | --- | --- | --- |
 | `task` | `type:task`, `type:bug` | One issue: init → check-issue → plan → implement → review ⇄ fix → sync → review-full ⇄ fix → merge. `check-issue` stops the run when the issue no longer holds against the code; `plan` derives a spec from the issue when the branch has none. |
 | `feature` | `type:feature` | A parent issue delivered sub-issue by sub-issue (next-work → check-issue → implement → review ⇄ fix → close-work, repeated), then synced, reviewed as a whole and merged. |
-| `bench` | any issue | A smoke test: one module step, one agent step, nothing committed, the issue untouched. |
+| `bench` | any issue | A smoke test: one module step, two agent steps (the second resumes a session), nothing committed, the issue untouched. |
 
 `feature` in one picture: `/sous-plan` turns the parent issue into a spec
 and sub-issues with acceptance criteria; the flow takes the sub-issues one
@@ -61,7 +61,7 @@ Thirteen steps, each with its own `README.md`:
 | `close-work` | module | Comments the commits on the sub-issue, closes it, marks the work done. |
 | `sync-resolve` | prompt with prepare | Merges the base branch in; the agent runs only on a conflict or failing checks. |
 | `merge` | module | Squashes the branch onto the base branch, cleans up, labels and comments. |
-| `hello-world`, `tell-a-joke` | module, prompt | The bench. |
+| `hello-world`, `tell-a-joke`, `remember` | module, prompt, prompt | The bench; `remember` pins the session resume. |
 
 Plus `skills/` (the vendored skills and `sous-plan`; `INSTALL` also lists
 `sous-run`, which the engine package ships; see

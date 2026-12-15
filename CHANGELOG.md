@@ -9,6 +9,12 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
 ### Added
 
+- **The bench pins the session resume.** Both starters' `bench` flow ends in
+  a third step, `remember`: the agent chooses a word, the eval rejects it on
+  purpose, and the retry in the resumed session must answer the same word
+  without being told it. `sous run <issue> --flow bench` is now a smoke test
+  of a provider's `resume` as well as of its answer; verified with Claude,
+  OpenCode and Copilot.
 - **OpenCode as an agent provider.** A flow entry names
   `agent: { kind: opencode, model: <provider>/<model> }` and the step runs
   through `opencode run --format json`, the prompt on stdin, the model

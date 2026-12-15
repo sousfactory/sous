@@ -23,9 +23,9 @@ const LIFECYCLE_STEPS = ["close-work", "init", "merge", "next-work", "sync-resol
 const WORK_STEPS = ["check-issue", "fix", "implement", "plan", "review"];
 
 describe("step prompts", () => {
-  it("the delivery flows use the five lifecycle steps and the five work steps; bench uses the two sample steps", () => {
+  it("the delivery flows use the five lifecycle steps and the five work steps; bench uses the three sample steps", () => {
     expect(stepDirs(["feature", "task"]).map((d) => d.replace(`${root}/`, ""))).toEqual([...LIFECYCLE_STEPS, ...WORK_STEPS].sort().map((n) => `steps/${n}`));
-    expect(stepDirs(["bench"]).map((d) => d.replace(`${root}/`, ""))).toEqual(["steps/hello-world", "steps/tell-a-joke"]);
+    expect(stepDirs(["bench"]).map((d) => d.replace(`${root}/`, ""))).toEqual(["steps/hello-world", "steps/remember", "steps/tell-a-joke"]);
   });
 
   it.each(stepDirs(["bench", "feature", "task"]).map((dir) => [dir.replace(`${root}/`, ""), dir]))("%s: prompt placeholders equal the declared inputs", (_name, dir) => {

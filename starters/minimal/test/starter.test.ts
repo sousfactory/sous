@@ -21,6 +21,7 @@ export const STARTER = [
   "flows/bench.yaml",
   "steps/hello-world",
   "steps/tell-a-joke",
+  "steps/remember",
   "skills/INSTALL",
   "test/bench.test.ts",
   "test/flows.test.ts",

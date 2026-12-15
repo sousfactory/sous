@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ctxOf } from "sous-factory/testing";
 import helloWorld, { greet } from "../steps/hello-world/run.js";
 import jokeEval, { MAX_LINE, problems } from "../steps/tell-a-joke/eval.js";
+import rememberEval, { CHECKPOINT, firstWord } from "../steps/remember/eval.js";
 
 const joke = (setup: string, punchline: string) => ({ summary: "told", commits: [], output: { setup, punchline } });
 
@@ -38,5 +39,32 @@ describe("tell-a-joke eval", () => {
 
   it("fails without a result", async () => {
     expect(await jokeEval(ctx, { topic: "t" })).toEqual({ ok: false, log: "no joke was told" });
+  });
+});
+
+describe("remember eval", () => {
+  const answer = (word: string, recalled: boolean) => ({ summary: "answered", commits: [], output: { word, recalled } });
+  /** The run record after iteration 1 of `remember` answered `word` in scope "1". */
+  const recorded = (word: string) => [{ type: "output" as const, at: "2026-01-01T00:00:00.000Z", spanId: "s-1", step: "remember", iteration: 1, scope: "1", envelope: answer(word, false), eval: { ok: false, logTail: CHECKPOINT } }];
+  const at = (iteration: number, events = recorded("quartz")) => ({ ...ctxOf({ events }).ctx, iteration });
+
+  it("rejects iteration 1 with the checkpoint message, whatever the word", async () => {
+    expect(await rememberEval(at(1, []), {}, answer("quartz", false))).toEqual({ ok: false, log: CHECKPOINT });
+  });
+
+  it("passes iteration 2 when it repeats iteration 1's word and says so", async () => {
+    expect(firstWord(recorded("quartz"), "1")).toBe("quartz");
+    expect(await rememberEval(at(2), {}, answer("quartz", true))).toEqual({ ok: true, log: 'recalled "quartz" from the first iteration' });
+  });
+
+  it("fails iteration 2 on another word, on recalled false, and without a first answer on record", async () => {
+    expect(await rememberEval(at(2), {}, answer("zither", true))).toEqual({ ok: false, log: 'the first answer was "quartz", this one is "zither": the session was not resumed' });
+    expect(await rememberEval(at(2), {}, answer("quartz", false))).toEqual({ ok: false, log: "the word matches, but recalled is false" });
+    expect(firstWord(recorded("quartz"), "2")).toBeUndefined();
+    expect(await rememberEval(at(2, []), {}, answer("quartz", true))).toEqual({ ok: false, log: "no first answer on record: the eval ran outside a retry" });
+  });
+
+  it("fails without a result", async () => {
+    expect(await rememberEval(at(1), {})).toEqual({ ok: false, log: "no answer" });
   });
 });

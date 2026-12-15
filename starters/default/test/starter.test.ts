@@ -36,6 +36,7 @@ export const STARTER = [
   "steps/verify",
   "steps/hello-world",
   "steps/tell-a-joke",
+  "steps/remember",
   "skills",
   "skills/INSTALL",
   "skills/sous-plan",

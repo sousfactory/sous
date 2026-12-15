@@ -167,7 +167,7 @@ Two starters are bundled; `--starter <name>` picks one:
 | Starter | Holds | Pick it when |
 | --- | --- | --- |
 | `default` (no `--starter`) | the `task`, `feature` and `bench` flows, eleven steps, the plan prompt, templates, the vendored skills, `/sous-plan`, the INSTALL list with `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
-| `minimal` | the `bench` flow with its module step `hello-world` and agent step `tell-a-joke`, the INSTALL list with `sous-run`, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
+| `minimal` | the `bench` flow with its module step `hello-world` and agent steps `tell-a-joke` and `remember`, the INSTALL list with `sous-run`, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
 
 `--starter <dir>` copies any other folder instead. A value with no `/`
 that does not start with `.` is a bundled starter's name, and an unknown
@@ -197,7 +197,7 @@ your-project/
     ├── flows/
     │   ├── task.yaml             # one issue: init → check-issue → plan → implement → review ⇄ fix → sync → review-full → merge
     │   ├── feature.yaml          # an issue with sub-issues: the same, per sub-issue, then as a whole
-    │   └── bench.yaml            # smoke test: hello-world → tell-a-joke; writes nothing
+    │   └── bench.yaml            # smoke test: hello-world → tell-a-joke → remember; writes nothing
     ├── steps/
     │   ├── _shared.ts            # helpers the steps share; not a step
     │   ├── init/                 # each step: step.yaml, README.md, and run.ts (module)
@@ -210,6 +210,7 @@ your-project/
     │   ├── sync-resolve/
     │   ├── merge/
     │   ├── hello-world/
+    │   ├── remember/             # eval.ts rejects once: the retry must recall a word from the resumed session
     │   └── tell-a-joke/
     ├── skills/                   # vendored skills (VENDORED.md names source and license) and sous-plan/; INSTALL lists what init installs, sous-run from the package
     ├── prompts/plan.md           # the procedure /sous-plan follows; ADAPT notes mark what to change
@@ -262,7 +263,8 @@ init: still to do by hand:
    the issue bodies, are the files under `templates/`.
 5. **Verify.** `./sous validate` checks every flow and step; the tests
    walk the flows over fakes; `bench` is a flow that runs one module step
-   and one agent step without touching the issue or the code.
+   and two agent steps, one of them resumed, without touching the issue or
+   the code.
 
 After `--no-install` item 5 reads `SOUS_ROOT=<path>/.sous sous validate`,
 then `sous run <name>#<issue> --flow bench` in the home repository,
@@ -290,7 +292,7 @@ it:
 - Keep the delivery flows and change the steps they use: `implement`,
   `review`, `fix` are prompts and an eval each; `verify` is a list of
   commands.
-- Drop what you do not need. `bench` and its two steps are a smoke test;
+- Drop what you do not need. `bench` and its three steps are a smoke test;
   `next-work` and `close-work` only serve `feature`. `check-issue` runs
   after `init` in `task` and after `next-work` in `feature`, before
   anything is planned or built: to drop it, delete its entry and point the
@@ -299,7 +301,7 @@ it:
   steps that route to `done`; `init` and `merge` are starter steps, not
   engine features. To begin there rather than delete your way to it,
   `sous init --starter minimal` copies `starters/minimal`: the `bench`
-  flow, its two steps, an INSTALL list naming the package's `sous-run`
+  flow, its three steps, an INSTALL list naming the package's `sous-run`
   and the tests, nothing of the plan phase.
 
 **The rule that draws the line.** The engine is what a second starter

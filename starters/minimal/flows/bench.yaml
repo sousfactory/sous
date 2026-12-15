@@ -1,6 +1,7 @@
-# bench: exercises the executor with one module step and one agent step,
-# not a delivery flow. No init or merge, so any issue id works and
-# nothing is committed; `lifecycle: steps` keeps the issue untouched too.
+# bench: exercises the executor with one module step and two agent steps, the
+# second pinning the session resume; not a delivery flow. No init or merge, so
+# any issue id works and nothing is committed; `lifecycle: steps` keeps the
+# issue untouched too.
 entry: hello-world
 lifecycle: steps
 steps:
@@ -16,5 +17,11 @@ steps:
     agent: { kind: claude, model: claude-haiku-4-5-20251001 }
     with:
       topic: ${{ steps["hello-world"].output.name }}
+    routes:
+      - to: remember
+
+  - id: remember
+    uses: remember
+    agent: { kind: claude, model: claude-haiku-4-5-20251001 }
     routes:
       - to: done

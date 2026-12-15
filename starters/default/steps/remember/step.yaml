@@ -1,0 +1,14 @@
+name: remember
+description: Test-bench step (flows/bench.yaml) for the session resume. Iteration 1 asks the agent to choose a word; the eval rejects it on purpose; iteration 2 runs in the resumed session and must repeat the word without being told it. The agent must not touch the worktree.
+
+run:
+  prompt: prompt.md
+  output:
+    type: object
+    required: [word, recalled]
+    properties:
+      word: { type: string, minLength: 1 }
+      recalled: { type: boolean, description: "true only when repeating a word chosen earlier in this conversation" }
+
+eval: ./eval.ts
+maxIterations: 2
