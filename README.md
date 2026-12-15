@@ -18,8 +18,8 @@ review, fix, merge, or any step you write. The flow is a deterministic graph
 in YAML, like a GitHub Actions workflow, so the agents do the work and the
 graph decides what happens next.
 
-CLI first, with an optional live UI. Runs locally with the `claude` or
-`codex` CLI you already have; not a hosted service. A run is either steered from a
+CLI first, with an optional live UI. Runs locally with the `claude`, `codex`,
+`opencode` or `copilot` CLI you already have; not a hosted service. A run is either steered from a
 session with `sous run`, or started in the background by `sous watch`
 once its issue carries `sous:ready`, set by a human or by `/sous-plan`.
 
@@ -137,7 +137,7 @@ running, with each step's agent, model and duration.
   eval retries in the same session with the log; after the cap the run
   stops `blocked` instead of guessing.
 - **Multi-model.** Each step names its agent and model, so Claude can
-  implement and Codex can review.
+  implement and Codex can review; OpenCode and Copilot are providers too.
 - **Resumable.** A blocked run keeps its worktree. Fix it by hand, run the
   same command, and it continues at that step's eval.
 - **Steered or unattended.** `sous run` takes one issue through its flow
@@ -154,8 +154,8 @@ is GitHub, beads, local files or a module of your own. The
 
 ## Quick start
 
-Once per machine: Node 22, `gh auth login`, and `claude` or `codex` on the
-`PATH`.
+Once per machine: Node 22, `gh auth login`, and one of `claude`, `codex`,
+`opencode` or `copilot` on the `PATH`.
 
 **Guided, recommended.** Paste this into Claude Code at the repository root:
 

@@ -21,7 +21,8 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   passed unchanged (`provider/model#variant` too), `resume:` continuing the
   OpenCode session. Its text, tool calls (`read(src/a.ts)`,
   `skill(grilling)`), usage and cost land in the agent log and the run
-  record; an OpenCode error is the answer the log shows. `sous init`
+  record; an OpenCode `error` is what the call answers with, so the
+  iteration fails with its reason. `sous init`
   installs the listed skills into `.agents/skills/` for a flow naming
   `opencode`. A validation error for an unknown `kind` now lists the known
   ones.
