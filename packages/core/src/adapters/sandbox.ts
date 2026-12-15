@@ -142,9 +142,10 @@ const collect = (provider: Provider, log: { line: (text: string) => void }) => {
   let costUsd: number | undefined;
   let done = false;
   const tools: ToolCall[] = [];
+  const parser = provider.parser?.() ?? { parse: (line: string) => provider.parseLine(line) };
   return {
     onLine: (line: string): void => {
-      for (const event of provider.parseLine(line)) {
+      for (const event of parser.parse(line)) {
         if (event.type === "text") {
           texts.push(event.text);
           log.line(event.text);

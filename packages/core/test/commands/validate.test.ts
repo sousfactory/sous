@@ -217,6 +217,17 @@ describe("validateCommand", () => {
       ]);
     });
 
+    it("warns about a listed skill missing from .agents/skills/ for a flow naming opencode", async () => {
+      const { repoRoot, home } = listed({ "flows/f.yaml": "steps:\n  - { id: a, agent: { kind: opencode } }\n" });
+      rmSync(join(repoRoot, ".claude", "skills", "grilling"), { recursive: true });
+      const { deps: lines, out } = io();
+      await validateCommand([], { ...deps(join(repoRoot, ".sous")), ...lines, homeDir: home });
+      expect(out.filter((l) => l.startsWith("warning:"))).toEqual([
+        "warning: .agents/skills/tdd missing; run sous init",
+        "warning: .agents/skills/grilling missing; run sous init",
+      ]);
+    });
+
     it("warns about a listed skill missing from .claude/skills/ and exits 0 with the ok: line", async () => {
       const { repoRoot, home } = listed();
       rmSync(join(repoRoot, ".claude", "skills", "grilling"), { recursive: true });

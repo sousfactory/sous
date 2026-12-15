@@ -247,6 +247,32 @@ describe("copilot", () => {
     ]);
   });
 
+  it("reads a session.error message as the result, and a failing result after it adds no generic text", () => {
+    const failed = '{"type":"session.error","timestamp":"2026-12-15T09:12:03.418Z","data":{"message":"Execution failed: Model \\"x\\" is not available."}}';
+    expect(copilot.parser().parse(failed)).toEqual([{ type: "result", text: 'Execution failed: Model "x" is not available.' }]);
+    const call = copilot.parser();
+    const events = [failed, line("result", { sessionId: S, exitCode: 1 })].flatMap((l) => call.parse(l));
+    expect(events).toEqual([{ type: "result", text: 'Execution failed: Model "x" is not available.' }, { type: "session", id: S }, { type: "done" }]);
+    expect(copilot.parser().parse(line("result", { sessionId: S, exitCode: 1 }))).toContainEqual({ type: "result", text: "copilot exited with code 1" });
+  });
+
+  it("keeps a result's own error after a session.error", () => {
+    const call = copilot.parser();
+    call.parse('{"type":"session.error","timestamp":"2026-12-15T09:12:03.418Z","data":{"message":"Execution failed: Model \\"x\\" is not available."}}');
+    expect(call.parse(line("result", { sessionId: S, exitCode: 1, error: { message: "Model not available: x" } }))).toEqual([
+      { type: "session", id: S },
+      { type: "result", text: "Model not available: x (exit code 1)" },
+      { type: "done" },
+    ]);
+  });
+
+  it("ignores a session.error without a message", () => {
+    const call = copilot.parser();
+    expect(call.parse('{"type":"session.error","timestamp":"2026-12-15T09:12:03.418Z","data":{}}')).toEqual([]);
+    expect(call.parse('{"type":"session.error","timestamp":"2026-12-15T09:12:03.418Z"}')).toEqual([]);
+    expect(call.parse(line("result", { sessionId: S, exitCode: 1 }))).toContainEqual({ type: "result", text: "copilot exited with code 1" });
+  });
+
   it("reads a tool.-prefixed event naming a tool as a tool call with its arguments as given", () => {
     expect(copilot.parseLine(line("tool.execution_start", { data: { toolCallId: "c1", toolName: "bash", arguments: { command: "npm test" } } }))).toEqual([
       { type: "tool", call: { name: "bash", input: { command: "npm test" } } },

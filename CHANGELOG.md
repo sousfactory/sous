@@ -31,7 +31,8 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   stdin, auto-update off, `resume:` continuing the Copilot session through
   `--resume=<session>`. Its answer, its final `result` as the finished
   signal and the tool calls its stream names land in the agent log and the
-  run record; a failed `result` is the answer the log shows. Copilot
+  run record; a failed turn's `session.error` message, or else a failed
+  `result`, is the answer the log shows, once. Copilot
   reports no usage or cost, so its cost shows as unknown. `sous init`
   installs the listed skills into `.agents/skills/` for a flow naming
   `copilot`. A provider's command may now carry environment variables for

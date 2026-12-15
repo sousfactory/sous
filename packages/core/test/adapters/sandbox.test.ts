@@ -272,6 +272,26 @@ describe("createRunAgent", () => {
     expect(tail).not.toContain("line 5\n");
   });
 
+  it("names a failed Copilot turn by its session.error message, once, and starts each call's parsing fresh", async () => {
+    const failed = '{"type":"session.error","timestamp":"2026-12-15T09:12:03.418Z","data":{"message":"Execution failed: Model \\"x\\" is not available."}}';
+    const exited = JSON.stringify({ type: "result", sessionId: "c1", exitCode: 1 });
+    const { exec } = scripted(streaming([JSON.stringify({ type: "session.start", sessionId: "c1" }), failed, exited], 1), streaming([exited], 1));
+    const runAgent = createRunAgent({ exec, idleTimeoutSeconds: 60 });
+    const copilotRequest = (logPath: string) => request({ agent: { kind: "copilot", model: "x" }, logPath });
+
+    const error = await runAgent(copilotRequest(first)).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentProcessError);
+    expect((error as Error).message).toBe('copilot exited with code 1:\nExecution failed: Model "x" is not available.');
+    const tail = (error as AgentProcessError).logTail ?? "";
+    expect(tail.split("Execution failed")).toHaveLength(2);
+    expect(await readFile(first, "utf8")).toContain('Execution failed: Model "x" is not available.');
+
+    const next = join(root, "next.log");
+    const again = await runAgent(copilotRequest(next)).catch((e: unknown) => e);
+    expect((again as Error).message).toBe("copilot exited with code 1:\ncopilot exited with code 1");
+    expect(await readFile(next, "utf8")).not.toContain("Execution failed");
+  });
+
   it("maps an idle timeout to AgentProcessError naming the seconds", async () => {
     const idle = scripted((options) => {
       options.onLine?.(init("s1"));

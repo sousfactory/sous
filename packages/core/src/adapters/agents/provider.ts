@@ -42,7 +42,16 @@ export type Provider = {
   buildCommand(req: CommandRequest): AgentCommand;
   /** The events of one stdout line; none for a line that is not the CLI's JSON. */
   parseLine(line: string): StreamEvent[];
+  /**
+   * A parser for one call's stream, when a line's events depend on the lines
+   * before it; the runner makes one per call and uses it in place of
+   * `parseLine`, so nothing it remembers reaches another call.
+   */
+  parser?(): LineParser;
 };
+
+/** Parses the lines of one call's stream, in order. */
+export type LineParser = { parse(line: string): StreamEvent[] };
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
