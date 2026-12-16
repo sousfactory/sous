@@ -40,6 +40,9 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   `recheckMinutes` (a new setting, default 10, `0` off) by setting
   `<labels>:ready`. `validate` refuses `kind` on a route to anything but
   `blocked`.
+
+### Changed
+
 - **The `feature` flow ends in a pull request.** The default starter gains
   the module step `pull-request`, and `feature` routes `sync` to it where
   it routed to `merge`; `task` keeps the local squash. The first visit
@@ -48,19 +51,26 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   message as title and the merge comment's sub-issues and minor findings
   as body (`For #N.`, no closing keyword), turns on squash auto-merge when
   the repository allows it, comments the URL on the issue and blocks as a
-  decision, "awaiting review: <url>". Each re-entry reads the PR: merged
-  ends the run `done` after fast-forwarding the local base, removing the
-  worktree and branch and setting `sous:merged`; a changes-requested
-  review against the current head goes to `fix-review-full` with the
-  review and its `path:line` comments as input; a conflict with the base
-  goes to `sync` after the step fast-forwards the local base from the remote; a PR merged without commits made locally since blocks as a fix and cleans nothing up; an approval without auto-merge is squash-merged by the
-  step; closed without merge blocks as a fix; new commits are pushed to
-  the same PR. It never force-pushes, rebases or deletes the remote
-  branch. A project on the starter's `feature` flow sets `remote:` and
-  authenticates `gh`, or routes `sync` back to `merge`.
-
-### Changed
-
+  decision, "awaiting review: <url>". Every `gh` command names the
+  repository of the remote's URL, so a fork with an upstream gets its PR
+  where the branch was pushed. Each re-entry reads the PR: merged ends the
+  run `done` after fast-forwarding the local base, removing the worktree
+  and branch and setting `sous:merged`; a changes-requested review goes to
+  `fix-review-full` with the review and its `path:line` comments as input,
+  once per review (by its id, whatever head it was left on), so a fix
+  round that commits nothing waits for the reviewer instead of looping; a
+  conflict with the base goes to `sync` after the step fast-forwards the
+  local base from the remote; a PR merged without commits made locally
+  since (`unlanded`) blocks as a fix and cleans nothing up; an approval
+  without auto-merge is squash-merged by the step, and a merge GitHub
+  refuses (checks, an out-of-date branch, protection) waits as a decision
+  naming the refusal; closed without merge blocks as a fix; new commits
+  are pushed to the same PR. A rerun after a crash completes what the
+  crashed visit left undone: auto-merge and the link on the issue for a
+  PR it opened, the label and the comment for a PR it already cleaned up
+  after. It never force-pushes, rebases or deletes the remote branch. A
+  project on the starter's `feature` flow sets `remote:` and authenticates
+  `gh`, or routes `sync` back to `merge`.
 - **An unreadable run record says what to do, and the daemon blocks on it.**
   A `session.json` from another schema version, or one on the current
   version that fails the schema, made `sous run` exit 1 with the

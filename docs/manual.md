@@ -374,23 +374,30 @@ it, comments the URL on the issue and answers `open`, which the flow
 routes to `blocked` with `kind: decision` ([6.2](#62-done-and-blocked)):
 the run waits, "awaiting review: <url>". Every later visit, a re-entry by
 `sous watch`'s re-check, `<labels>:ready` or `sous run`, reads the PR
-through `gh` and answers in this order:
+through `gh`, on the repository of the remote's URL (`--repo`, the host
+kept for GitHub Enterprise; a URL naming none fails the step), and
+answers in this order:
 
 | PR | Answer | `feature` routes to |
 | --- | --- | --- |
 | merged (auto-merge or by hand) | `merged`: the local base branch fast-forwarded from the remote under `ctx.repoLock` (refused as `merge` refuses a dirty, diverged or switched checkout), sandbox, worktree and branch removed, `sous:merged` set, the merge comment posted | `done` |
 | closed without merge | `closed`, "PR closed without merge: <url>" | `blocked` (fix) |
 | the branch has commits the PR lacks (a fix round, a sync) | pushed to the same PR, `open` | `blocked` (decision) |
-| a review requesting changes, written against the current head | `changes`, `review` = that review's body, then `path:line body` per review comment | `fix-review-full`, with the review as its `input` |
+| the newest review requesting changes, not answered before in this run (by its id, whatever head it was left on) | `changes`, `review` = that review's body, then `path:line body` per review comment, `reviewId` = its id | `fix-review-full`, with the review as its `input` |
 | merged, but the local branch holds commits the merged head lacks (commits made after the merge) | `unlanded`, nothing cleaned up | `blocked` (fix) |
 | conflicts with the base branch | `stale`, after the local base branch is fast-forwarded from the remote under `ctx.repoLock`; `open` when the branch already holds that base (GitHub's merge state lags behind a push) | `sync`, then `review-full` and back |
-| approved, no auto-merge request | squash-merged through `gh pr merge --squash`, then as merged | `done` |
+| approved, no auto-merge request | squash-merged through `gh pr merge --squash`, then as merged; `open` with gh's error and the URL when GitHub refuses (checks pending or red, an out-of-date branch, branch protection) | `done`; `blocked` (decision) on a refusal |
 | approved, auto-merge pending | `open`, "approved, auto-merge pending: <url>" | `blocked` (decision) |
 | anything else (no verdict, plain comments) | `open`, "awaiting review: <url>" | `blocked` (decision) |
 
-The step never force-pushes, rebases or deletes the remote branch, so
-whatever a human pushed to the PR branch stays. `task` keeps the local
-squash in `merge`.
+A review already answered stays on the PR until the reviewer writes
+again, so a fix round that refuted it and committed nothing leads to
+`open`, not to a second round. A rerun after a crash catches up: an open
+PR no earlier answer of the run names gets auto-merge, the link on the
+issue and `autoMerge`; a merged PR whose branch is already gone gets
+only the label and the merge comment. The step never force-pushes,
+rebases or deletes the remote branch, so whatever a human pushed to the
+PR branch stays. `task` keeps the local squash in `merge`.
 
 Watch it in a second terminal with `./sous status <id>` or in the browser
 with `./sous ui`. The UI lists every run, draws the flow with the visited

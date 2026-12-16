@@ -10,7 +10,7 @@
  * `merge`: the local base fast-forwarded under the repository lock, sandbox,
  * worktree and branch removed, the merged label set.
  */
-import { SousError, type Ctx, type RunFn } from "sous-factory";
+import { SousError, isOutput, type Ctx, type Event, type RunFn } from "sous-factory";
 import { requireString } from "../_shared.js";
 import { cleanUpMerged, mergeComment, mergeDetails, mergeMessage, minorFindings, refuseUnlandable } from "../merge/run.js";
 
@@ -31,22 +31,44 @@ export type PullRequest = {
   headRefOid?: string;
 };
 
-/** A review as the REST API answers it: `commit_id` is the head it was written against. */
-type Review = { id: number; state: string; body: string | null; commit_id: string };
+/** A review as the REST API answers it. */
+type Review = { id: number; state: string; body: string | null };
 type ReviewComment = { path: string; line?: number | null; original_line?: number | null; body: string };
 
 const FIELDS = "number,url,state,mergedAt,mergeCommit,reviewDecision,autoMergeRequest,mergeStateStatus,headRefOid";
 
-/** The newest pull request from `branch` into `base`, whatever its state. */
+/** The GitHub repository a remote points to; `host` is kept so a GitHub Enterprise remote reaches its own server. */
+export type Repo = { host: string; owner: string; name: string };
+
+/** Reads the remote's URL; from the repository checkout, which outlives the worktree. */
+export const remoteUrlCommand = (remote: string): string => `git remote get-url ${shellQuote(remote)}`;
+
+/** The repository of an HTTPS, `ssh://` or scp-like (`git@host:owner/repo.git`) URL; undefined for anything else. */
+export const parseRepo = (url: string): Repo | undefined => {
+  const trimmed = url.trim();
+  const match =
+    /^(?:https?|ssh|git):\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(trimmed) ??
+    /^(?:[^@/]+@)?([^/:]+):([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(trimmed);
+  if (match === null) return undefined;
+  const [, host, owner, name] = match as unknown as [string, string, string, string];
+  return { host, owner, name };
+};
+
+/** `--repo` for `gh pr`: `owner/name`, prefixed with the host when it is not github.com. */
+const repoFlag = (repo: Repo): string => `--repo ${shellQuote(`${repo.host === "github.com" ? "" : `${repo.host}/`}${repo.owner}/${repo.name}`)}`;
+/** `gh api` on the repository's own path, with `--hostname` off github.com. */
+const api = (repo: Repo, path: string): string => `gh api${repo.host === "github.com" ? "" : ` --hostname ${shellQuote(repo.host)}`} ${shellQuote(`repos/${repo.owner}/${repo.name}/${path}`)}`;
+
 /** Brings the PR's head into the local object store: GitHub keeps `refs/pull/<n>/head` after the branch is deleted. */
 export const fetchPullHeadCommand = (remote: string, number: number): string => `git fetch --quiet ${shellQuote(remote)} ${shellQuote(`refs/pull/${number}/head`)}`;
-export const listCommand = (branch: string, base: string): string => `gh pr list --head ${shellQuote(branch)} --base ${shellQuote(base)} --state all --limit 1 --json ${FIELDS}`;
-export const createCommand = (branch: string, base: string, title: string, body: string): string =>
-  `gh pr create --head ${shellQuote(branch)} --base ${shellQuote(base)} --title ${shellQuote(title)} --body ${shellQuote(body)}`;
-export const autoMergeCommand = (n: number, subject: string): string => `gh pr merge ${n} --auto --squash --subject ${shellQuote(subject)}`;
-export const mergeCommand = (n: number, subject: string): string => `gh pr merge ${n} --squash --subject ${shellQuote(subject)}`;
-export const reviewsCommand = (n: number): string => `gh api 'repos/{owner}/{repo}/pulls/${n}/reviews?per_page=100'`;
-export const reviewCommentsCommand = (n: number, review: number): string => `gh api 'repos/{owner}/{repo}/pulls/${n}/reviews/${review}/comments?per_page=100'`;
+/** The newest pull request from `branch` into `base`, whatever its state. */
+export const listCommand = (repo: Repo, branch: string, base: string): string => `gh pr list ${repoFlag(repo)} --head ${shellQuote(branch)} --base ${shellQuote(base)} --state all --limit 1 --json ${FIELDS}`;
+export const createCommand = (repo: Repo, branch: string, base: string, title: string, body: string): string =>
+  `gh pr create ${repoFlag(repo)} --head ${shellQuote(branch)} --base ${shellQuote(base)} --title ${shellQuote(title)} --body ${shellQuote(body)}`;
+export const autoMergeCommand = (repo: Repo, n: number, subject: string): string => `gh pr merge ${n} ${repoFlag(repo)} --auto --squash --subject ${shellQuote(subject)}`;
+export const mergeCommand = (repo: Repo, n: number, subject: string): string => `gh pr merge ${n} ${repoFlag(repo)} --squash --subject ${shellQuote(subject)}`;
+export const reviewsCommand = (repo: Repo, n: number): string => api(repo, `pulls/${n}/reviews?per_page=100`);
+export const reviewCommentsCommand = (repo: Repo, n: number, review: number): string => api(repo, `pulls/${n}/reviews/${review}/comments?per_page=100`);
 
 /** The PR body: the merge comment's details under the issue reference, with no closing keyword, since closing is the run's lifecycle. */
 export const pullRequestBody = (ref: string, details: readonly string[]): string => [`For ${ref}.`, ...details].join("\n");
@@ -61,7 +83,14 @@ export const reviewText = (review: { body: string | null }, comments: readonly R
     }),
   ].join("\n");
 
-type Answer = { state: "open" | "merged" | "changes" | "stale" | "closed" | "unlanded"; url: string; number: number; review?: string; autoMerge?: boolean };
+type Answer = { state: "open" | "merged" | "changes" | "stale" | "closed" | "unlanded"; url: string; number: number; review?: string; reviewId?: number; autoMerge?: boolean };
+
+/** What this step answered about the PR at `url` earlier in the run: its outputs are the only ones naming the PR's URL. */
+export const earlierAnswers = (events: readonly Event[], url: string): Partial<Answer>[] =>
+  events
+    .filter(isOutput)
+    .map((e) => e.envelope.output as Partial<Answer> | null)
+    .filter((o): o is Partial<Answer> => typeof o === "object" && o !== null && o.url === url);
 
 export default (async (ctx, inputs) => {
   const baseBranch = requireString(inputs, "baseBranch", "pull-request");
@@ -69,6 +98,12 @@ export default (async (ctx, inputs) => {
   if (remote === undefined) throw new SousError("pull-request: needs a remote to push the branch to and open the pull request on; set remote: in sous.yaml, e.g. remote: origin");
   const { git, branch, issue, worktree } = ctx;
   const message = mergeMessage(issue);
+
+  const remoteUrl = await ctx.exec(remoteUrlCommand(remote), { cwd: ctx.repoRoot });
+  const repo = remoteUrl.code === 0 ? parseRepo(remoteUrl.stdout) : undefined;
+  if (repo === undefined) {
+    throw new SousError(`pull-request: cannot tell the GitHub repository of remote ${remote} from its URL: ${(remoteUrl.code === 0 ? remoteUrl.stdout : remoteUrl.stderr || remoteUrl.stdout).trim() || "(none)"}`);
+  }
 
   const gh = async (command: string): Promise<string> => {
     const result = await ctx.exec(command);
@@ -83,7 +118,7 @@ export default (async (ctx, inputs) => {
       throw new SousError(`pull-request: ${command.split(" ").slice(0, 3).join(" ")} answered no JSON: ${out.trim()}`);
     }
   };
-  const read = async (): Promise<PullRequest | undefined> => (await json<PullRequest[]>(listCommand(branch, baseBranch)))[0];
+  const read = async (): Promise<PullRequest | undefined> => (await json<PullRequest[]>(listCommand(repo, branch, baseBranch)))[0];
   /** Pushes the branch when the remote's copy is not its head; a remote ahead of it makes the push fail, never forced. */
   const pushIfAhead = async (): Promise<boolean> => {
     const head = await git.headSha(worktree);
@@ -101,18 +136,25 @@ export default (async (ctx, inputs) => {
   };
   /** The PR landed on the remote base: bring the local base level with it, clean up as `merge` does, label and comment. */
   const landed = async (pr: PullRequest) => {
-    // Commits made here after GitHub merged (a fix round racing auto-merge) are in no PR: removing the branch would lose them.
-    // A worktree behind the merged head (a human committed on GitHub before merging) holds nothing the PR lacks: landed.
-    const head = await git.headSha(worktree);
-    if (pr.headRefOid !== head && !(await containedIn(pr, head))) {
-      return answer(`${pr.url} was merged at ${pr.headRefOid ?? "an unknown head"}, but ${branch} is at ${head} with commits the PR never had; open a new PR for them or drop them`, { state: "unlanded", url: pr.url, number: pr.number });
+    // No branch: an earlier visit cleaned up and crashed before the label and the comment; only those are left to do.
+    const cleanedUp = !(await git.branchExists(ctx.repoRoot, branch));
+    if (!cleanedUp) {
+      // Commits made here after GitHub merged (a fix round racing auto-merge) are in no PR: removing the branch would lose them.
+      // A worktree behind the merged head (a human committed on GitHub before merging) holds nothing the PR lacks: landed.
+      // So is a branch the base already holds: the run re-forked it from the base after a clean-up that crashed.
+      const head = await git.headSha(worktree);
+      if (pr.headRefOid !== head && !(await containedIn(pr, head)) && !(await git.isAncestor(ctx.repoRoot, head, baseBranch).catch(() => false))) {
+        return answer(`${pr.url} was merged at ${pr.headRefOid ?? "an unknown head"}, but ${branch} is at ${head} with commits the PR never had; open a new PR for them or drop them`, { state: "unlanded", url: pr.url, number: pr.number });
+      }
     }
-    const sha = await ctx.repoLock(async () => {
-      await refuseUnlandable(ctx, baseBranch, remote, "pull-request");
-      const merged = pr.mergeCommit?.oid ?? (await git.headSha(ctx.repoRoot));
-      await cleanUpMerged(ctx);
-      return merged;
-    });
+    const sha = cleanedUp
+      ? (pr.mergeCommit?.oid ?? (await git.headSha(ctx.repoRoot)))
+      : await ctx.repoLock(async () => {
+          await refuseUnlandable(ctx, baseBranch, remote, "pull-request");
+          const merged = pr.mergeCommit?.oid ?? (await git.headSha(ctx.repoRoot));
+          await cleanUpMerged(ctx);
+          return merged;
+        });
     const mergedLabel = inputs["mergedLabel"];
     if (typeof mergedLabel === "string" && mergedLabel !== "") await ctx.tracker.setStateLabel(issue.id, mergedLabel);
     await ctx.tracker.comment(issue.id, mergeComment({ baseBranch, pullRequest: pr.url, sha, message, issue: issue.id, workProgress: ctx.workProgress, minors: minorFindings(await ctx.events.readAll()) }));
@@ -121,21 +163,26 @@ export default (async (ctx, inputs) => {
   };
 
   const pr = await read();
-  if (pr === undefined) return opened(ctx, { baseBranch, remote, message, gh });
+  if (pr === undefined) return opened(ctx, { baseBranch, remote, repo, message, gh });
 
   const ref = { url: pr.url, number: pr.number };
   if (pr.state === "MERGED") return landed(pr);
   if (pr.state === "CLOSED") return answer(`PR closed without merge: ${pr.url}`, { state: "closed", ...ref });
 
+  const earlier = earlierAnswers(await ctx.events.readAll(), pr.url);
+  // An open PR this run never answered about: the visit that opened it crashed before its bookkeeping.
+  if (earlier.length === 0) return announced(ctx, { repo, message, url: pr.url, number: pr.number });
+
   // New commits (a fix round, or a sync after a conflict) make every verdict and merge state on the PR stale: show them, wait again.
   const pushed = await pushIfAhead();
   if (!pushed && pr.reviewDecision === "CHANGES_REQUESTED") {
-    const head = await git.headSha(worktree);
-    const latest = (await json<Review[]>(reviewsCommand(pr.number))).filter((r) => r.state === "CHANGES_REQUESTED").at(-1);
-    // A review written against an older head was answered by commits since; the reviewer has not looked again yet.
-    if (latest !== undefined && latest.commit_id === head) {
-      const comments = await json<ReviewComment[]>(reviewCommentsCommand(pr.number, latest.id));
-      return answer(`changes requested on ${pr.url}`, { state: "changes", ...ref, review: reviewText(latest, comments) });
+    const latest = (await json<Review[]>(reviewsCommand(repo, pr.number))).filter((r) => r.state === "CHANGES_REQUESTED").at(-1);
+    // Each review gets one fix round, whatever head it was written on: a round that refuted it and committed nothing
+    // leaves the same review standing, and answering it again would loop until a visit cap. Until the reviewer writes anew, wait.
+    const answered = new Set(earlier.map((o) => o.reviewId));
+    if (latest !== undefined && !answered.has(latest.id)) {
+      const comments = await json<ReviewComment[]>(reviewCommentsCommand(repo, pr.number, latest.id));
+      return answer(`changes requested on ${pr.url}`, { state: "changes", ...ref, review: reviewText(latest, comments), reviewId: latest.id });
     }
   }
   if (!pushed && pr.mergeStateStatus === "DIRTY") {
@@ -149,7 +196,9 @@ export default (async (ctx, inputs) => {
   }
   const approved = pr.reviewDecision === "APPROVED";
   if (approved && !pushed && pr.autoMergeRequest == null) {
-    await gh(mergeCommand(pr.number, message));
+    // GitHub refuses while checks are pending or red, the base wants an up-to-date branch, or protection says no: time or a human fixes that.
+    const merge = await ctx.exec(mergeCommand(repo, pr.number, message));
+    if (merge.code !== 0) return answer(`GitHub refused to merge ${pr.url}: ${(merge.stderr || merge.stdout).trim()}`, { state: "open", ...ref });
     const merged = await read();
     if (merged?.state !== "MERGED") throw new SousError(`pull-request: merged ${pr.url}, but GitHub does not report it merged`);
     return landed(merged);
@@ -158,16 +207,22 @@ export default (async (ctx, inputs) => {
   return answer(`awaiting review: ${pr.url}`, { state: "open", ...ref });
 }) satisfies RunFn;
 
-/** The first visit: push, open the PR, ask for squash auto-merge, point the issue at it. */
-const opened = async (ctx: Ctx, { baseBranch, remote, message, gh }: { baseBranch: string; remote: string; message: string; gh: (command: string) => Promise<string> }) => {
+/** The first visit: push, open the PR, then announce it. */
+const opened = async (ctx: Ctx, { baseBranch, remote, repo, message, gh }: { baseBranch: string; remote: string; repo: Repo; message: string; gh: (command: string) => Promise<string> }) => {
   const { git, branch, issue, worktree } = ctx;
   await git.push(worktree, branch, remote);
   const body = pullRequestBody(issue.ref, mergeDetails({ issue: issue.id, workProgress: ctx.workProgress, minors: minorFindings(await ctx.events.readAll()) }));
-  const url = (await gh(createCommand(branch, baseBranch, message, body))).trim().split("\n").at(-1)?.trim() ?? "";
+  const url = (await gh(createCommand(repo, branch, baseBranch, message, body))).trim().split("\n").at(-1)?.trim() ?? "";
   const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
   if (!Number.isInteger(number)) throw new SousError(`pull-request: gh pr create answered no pull request URL: ${url}`);
+  return announced(ctx, { repo, message, url, number });
+};
+
+/** The bookkeeping after the PR exists: ask for squash auto-merge, point the issue at it, record both. */
+const announced = async (ctx: Ctx, { repo, message, url, number }: { repo: Repo; message: string; url: string; number: number }) => {
+  const { issue } = ctx;
   // A repository without auto-merge refuses; the PR then waits for a merge by hand or by the step on approval.
-  const autoMerge = (await ctx.exec(autoMergeCommand(number, message))).code === 0;
+  const autoMerge = (await ctx.exec(autoMergeCommand(repo, number, message))).code === 0;
   await ctx.tracker.comment(issue.id, `Pull request opened: ${url}${autoMerge ? " (squash auto-merge on)" : ""}`);
   return { summary: `awaiting review: ${url}`, commits: [], output: { state: "open" as const, url, number, autoMerge } };
 };

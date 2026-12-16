@@ -1,5 +1,5 @@
 name: pull-request
-description: "Land the branch through a GitHub pull request: the first visit pushes the branch, opens a squash PR with auto-merge and answers open; later visits read the PR and answer merged (after the local bookkeeping), changes (with the review), stale (conflicts with the base), closed, or open again. Needs ctx.remote; never force-pushes or rebases."
+description: "Land the branch through a GitHub pull request: the first visit pushes the branch, opens a squash PR with auto-merge and answers open; later visits read the PR and answer merged (after the local bookkeeping), changes (with a review not answered before), stale (conflicts with the base), closed, unlanded, or open again (also when GitHub refuses the merge). Talks to the repository ctx.remote's URL names. Needs ctx.remote; never force-pushes or rebases."
 
 inputs:
   baseBranch: { required: true, description: "the branch the pull request targets and the local checkout is fast-forwarded on once merged (the baseBranch setting)" }
@@ -15,4 +15,5 @@ run:
       url: { type: string, description: "the pull request" }
       number: { type: integer, description: "the pull request's number" }
       review: { type: string, description: "with changes: the latest changes-requested review's body, then one path:line body line per review comment" }
-      autoMerge: { type: boolean, description: "on the visit that opened the PR: whether squash auto-merge was enabled" }
+      reviewId: { type: integer, description: "with changes: the id of that review; a later visit answers changes only for a review whose id no earlier answer of the run carries" }
+      autoMerge: { type: boolean, description: "on the visit that opened the PR, or the one that caught up after a crash: whether squash auto-merge was enabled" }

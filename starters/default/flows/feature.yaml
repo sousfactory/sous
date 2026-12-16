@@ -125,7 +125,8 @@ steps:
 
   # Pushes the branch and opens a squash PR with auto-merge, then waits as a
   # decision; each re-entry (the daemon re-checks every recheckMinutes) reads
-  # the PR. A fix round answers a review; its commits update the same PR.
+  # the PR. A fix round answers each review once; its commits update the
+  # same PR. A merge GitHub refuses (checks, protection) waits like open.
   - id: pull-request
     uses: pull-request
     with:

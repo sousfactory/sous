@@ -46,6 +46,8 @@ flowchart LR
   pr -- merged --> done([done])
   pr -- changes --> frf
   pr -- conflicts --> sync
+  pr -- closed --> blocked([blocked: fix])
+  pr -- unlanded --> blocked
 ```
 
 ![The feature flow mid-run in sous ui](https://raw.githubusercontent.com/sousfactory/sous/main/docs/images/feature-flow.png)
@@ -65,7 +67,7 @@ Fifteen steps, each with its own `README.md`:
 | `close-work` | module | Comments the commits on the sub-issue, closes it, marks the work done. |
 | `sync-resolve` | prompt with prepare | Merges the base branch in; the agent runs only on a conflict or failing checks. |
 | `merge` | module | Squashes the branch onto the base branch, cleans up, labels and comments; the end of `task`. |
-| `pull-request` | module | Pushes the branch and opens a squash PR through `gh`, then on each re-entry reads it: merged, changes requested, conflicting, closed or still open; the end of `feature`. |
+| `pull-request` | module | Pushes the branch and opens a squash PR through `gh`, then on each re-entry reads it: merged, changes requested, conflicting, closed, merged without local commits (unlanded) or still open; the end of `feature`. |
 | `hello-world`, `tell-a-joke`, `remember` | module, prompt, prompt | The bench; `remember` pins the session resume. |
 
 Plus `skills/` (the vendored skills and `sous-plan`; `INSTALL` also lists

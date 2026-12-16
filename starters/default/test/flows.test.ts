@@ -10,6 +10,7 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { loadFlow, validateProject, type Flow } from "sous-factory";
+import type { ExecResult } from "sous-factory";
 import { agentResult, fail, fakeGit, fakeTracker, fakeSandbox, issue, ok, portsOf, walk, type AgentScript, type FakeGit, type FakePorts, type FakeSandboxOptions } from "sous-factory/testing";
 import { diffCommand, NO_CHECKS_WARNING } from "../steps/verify/eval.js";
 import { checkedSteps, type CheckedSteps } from "./checked-steps.js";
@@ -223,14 +224,16 @@ describe("bench", () => {
 });
 
 /** What `gh` answers in the feature tests: the PR list by the step's command, the reviews and their comments; anything else falls through to the scripted shell. */
-type Gh = { prs: Record<string, unknown>[]; reviews?: unknown[]; comments?: unknown[] };
+type Gh = { prs: Record<string, unknown>[]; reviews?: unknown[]; comments?: unknown[]; merge?: ExecResult };
 const PR_URL = "https://github.com/acme/app/pull/7";
 const pr = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ number: 7, url: PR_URL, state: "OPEN", mergedAt: null, mergeCommit: null, reviewDecision: "", autoMergeRequest: null, mergeStateStatus: "CLEAN", ...fields });
 const withGh = (ports: FakePorts, gh: Gh): FakePorts => {
   const exec = ports.sandbox.exec.bind(ports.sandbox);
   ports.sandbox.exec = async (command, options) => {
     const out = await exec(command, options);
+    if (command.startsWith("git remote get-url")) return ok("https://github.com/acme/app.git\n");
     if (command.startsWith("gh pr list")) return ok(JSON.stringify(gh.prs));
+    if (command.startsWith("gh pr merge") && !command.includes("--auto") && gh.merge !== undefined) return gh.merge;
     if (command.startsWith("gh pr create")) {
       gh.prs = [pr()];
       return ok(`${PR_URL}\n`);
@@ -300,7 +303,7 @@ describe("feature", () => {
 
     // The verify checks run three times: after each implement, and in sync's eval after the merge brought main in.
     expect(ports.events.of("prepare.end").map((e) => e.agent)).toEqual(["always", "always", "on-fail", "never"]);
-    expect(ports.sandbox.execs.filter((c) => !c.startsWith("gh "))).toEqual([DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test"]);
+    expect(ports.sandbox.execs.filter((c) => !c.startsWith("gh ") && !c.startsWith("git remote get-url"))).toEqual([DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test"]);
     expect(ports.tracker.issues.get("14")?.state).toBe("closed");
     expect(ports.tracker.issues.get("15")?.state).toBe("closed");
     expect(ports.tracker.posted.map((c) => c.issue)).toEqual(["14", "15", ISSUE]);
@@ -343,6 +346,48 @@ describe("feature", () => {
     expect(fixPrompt).toContain("Name it total.\nsrc/A.kt:3 rename sum");
     expect(ports.git.pushed.map((p) => p.sha)).toEqual(["merge1", "sha1"]);
     expect(ghCommands(ports).filter((c) => c === "gh pr create")).toHaveLength(1);
+  });
+
+  it("answers each changes request once: a fix round that commits nothing leaves the review standing, and the next visit waits instead of looping; a new review starts a round again", async () => {
+    const gh: Gh = { prs: [] };
+    const nothing = (session: string): AgentScript => agentResult(session, { summary: "the review is wrong: total is already the name", commits: [], output: { filesTouched: [], testsRun: ["npm test"] } });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf"), nothing("f1"), reviewed("rf2"), nothing("f2"), reviewed("rf3")] }, gh);
+    const waiting = await walk(feature(), ports);
+
+    gh.prs = [pr({ reviewDecision: "CHANGES_REQUESTED" })];
+    gh.reviews = [{ id: 31, state: "CHANGES_REQUESTED", body: "Name it total.", commit_id: "merge1" }];
+    const answered = await walk(feature(), ports, { session: waiting });
+
+    expect(sequence(ports).slice(-5)).toEqual(["pull-request", "fix-review-full", "review-full", "sync", "pull-request"]);
+    expect(answered).toMatchObject(WAITING);
+    expect(answered.scopes["12"]?.["pull-request"]?.output).toEqual({ state: "open", url: PR_URL, number: 7 });
+    expect(ports.git.pushed.map((p) => p.sha)).toEqual(["merge1"]);
+
+    // The re-check finds the same review: still waiting, no fix round.
+    const rechecked = await walk(feature(), ports, { session: answered });
+    expect(sequence(ports).slice(-2)).toEqual(["pull-request", "pull-request"]);
+    expect(rechecked).toMatchObject(WAITING);
+
+    // The reviewer writes again, on the same head: a new review, a new round.
+    gh.reviews = [...gh.reviews, { id: 32, state: "CHANGES_REQUESTED", body: "Still sum.", commit_id: "merge1" }];
+    const again = await walk(feature(), ports, { session: rechecked });
+    expect(sequence(ports).slice(-5)).toEqual(["pull-request", "fix-review-full", "review-full", "sync", "pull-request"]);
+    expect(again).toMatchObject(WAITING);
+    expect(ports.sandbox.requests.at(-2)?.prompt).toContain("Still sum.");
+  });
+
+  it("waits as a decision when GitHub refuses to merge an approved PR, the refusal in the step's summary", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf")] }, gh);
+    const waiting = await walk(feature(), ports);
+
+    gh.prs = [pr({ reviewDecision: "APPROVED", mergeStateStatus: "BLOCKED" })];
+    gh.merge = fail("Required status check \"test\" is expected.");
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(session).toMatchObject(WAITING);
+    expect(session.scopes["12"]?.["pull-request"]).toMatchObject({ ok: true, summary: `GitHub refused to merge ${PR_URL}: Required status check "test" is expected.`, output: { state: "open" } });
+    expect(ports.sandbox.closed).toBe(false);
   });
 
   /** The remote base moved (a PR merged on GitHub): the local base learns it only from a fast-forward, after which a sync has something to merge in. */
