@@ -68,7 +68,12 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   are pushed to the same PR. A rerun after a crash completes what the
   crashed visit left undone: auto-merge and the link on the issue for a
   PR it opened, the label and the comment for a PR it already cleaned up
-  after. It never force-pushes, rebases or deletes the remote branch. A
+  after. An open PR the step has no answer about (that crash, a rerun
+  after `--restart`, a PR a human opened from the branch) gets the local
+  head pushed first, then only what is missing: auto-merge unless the PR
+  has it, the link unless a comment on the issue already names the PR.
+  The step reads only its own earlier outputs, never another step's that
+  happens to carry the PR's URL. It never force-pushes, rebases or deletes the remote branch. A
   project on the starter's `feature` flow sets `remote:` and authenticates
   `gh`, or routes `sync` back to `merge`.
 - **An unreadable run record says what to do, and the daemon blocks on it.**

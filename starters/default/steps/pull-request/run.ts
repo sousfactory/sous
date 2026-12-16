@@ -85,10 +85,14 @@ export const reviewText = (review: { body: string | null }, comments: readonly R
 
 type Answer = { state: "open" | "merged" | "changes" | "stale" | "closed" | "unlanded"; url: string; number: number; review?: string; reviewId?: number; autoMerge?: boolean };
 
-/** What this step answered about the PR at `url` earlier in the run: its outputs are the only ones naming the PR's URL. */
-export const earlierAnswers = (events: readonly Event[], url: string): Partial<Answer>[] =>
+/** The step's id in `feature`: `ctx` carries no current step, so the step finds its own outputs by this id. */
+export const STEP_ID = "pull-request";
+
+/** What this step answered about the PR at `url` earlier in the run: its own outputs naming the PR's URL, whatever other steps output. */
+export const earlierAnswers = (events: readonly Event[], url: string, step: string = STEP_ID): Partial<Answer>[] =>
   events
     .filter(isOutput)
+    .filter((e) => e.step === step)
     .map((e) => e.envelope.output as Partial<Answer> | null)
     .filter((o): o is Partial<Answer> => typeof o === "object" && o !== null && o.url === url);
 
@@ -170,8 +174,12 @@ export default (async (ctx, inputs) => {
   if (pr.state === "CLOSED") return answer(`PR closed without merge: ${pr.url}`, { state: "closed", ...ref });
 
   const earlier = earlierAnswers(await ctx.events.readAll(), pr.url);
-  // An open PR this run never answered about: the visit that opened it crashed before its bookkeeping.
-  if (earlier.length === 0) return announced(ctx, { repo, message, url: pr.url, number: pr.number });
+  // An open PR this run never answered about: the opening visit crashed before its bookkeeping, a --restart forgot the
+  // answers, or a human opened it. Push first, so auto-merge never lands an older head, then announce only what is missing.
+  if (earlier.length === 0) {
+    await pushIfAhead();
+    return announced(ctx, { repo, message, url: pr.url, number: pr.number, autoMergeOn: pr.autoMergeRequest != null });
+  }
 
   // New commits (a fix round, or a sync after a conflict) make every verdict and merge state on the PR stale: show them, wait again.
   const pushed = await pushIfAhead();
@@ -215,14 +223,18 @@ const opened = async (ctx: Ctx, { baseBranch, remote, repo, message, gh }: { bas
   const url = (await gh(createCommand(repo, branch, baseBranch, message, body))).trim().split("\n").at(-1)?.trim() ?? "";
   const number = Number(/\/pull\/(\d+)/.exec(url)?.[1]);
   if (!Number.isInteger(number)) throw new SousError(`pull-request: gh pr create answered no pull request URL: ${url}`);
-  return announced(ctx, { repo, message, url, number });
+  return announced(ctx, { repo, message, url, number, autoMergeOn: false });
 };
 
-/** The bookkeeping after the PR exists: ask for squash auto-merge, point the issue at it, record both. */
-const announced = async (ctx: Ctx, { repo, message, url, number }: { repo: Repo; message: string; url: string; number: number }) => {
+/**
+ * The bookkeeping after the PR exists, announcing only what is missing: squash auto-merge unless the PR has it on,
+ * the link on the issue unless a comment there already names the PR's URL; the answer records both.
+ */
+const announced = async (ctx: Ctx, { repo, message, url, number, autoMergeOn }: { repo: Repo; message: string; url: string; number: number; autoMergeOn: boolean }) => {
   const { issue } = ctx;
   // A repository without auto-merge refuses; the PR then waits for a merge by hand or by the step on approval.
-  const autoMerge = (await ctx.exec(autoMergeCommand(repo, number, message))).code === 0;
-  await ctx.tracker.comment(issue.id, `Pull request opened: ${url}${autoMerge ? " (squash auto-merge on)" : ""}`);
+  const autoMerge = autoMergeOn || (await ctx.exec(autoMergeCommand(repo, number, message))).code === 0;
+  const named = (await ctx.tracker.comments(issue.id)).some((c) => c.body.includes(url));
+  if (!named) await ctx.tracker.comment(issue.id, `Pull request opened: ${url}${autoMerge ? " (squash auto-merge on)" : ""}`);
   return { summary: `awaiting review: ${url}`, commits: [], output: { state: "open" as const, url, number, autoMerge } };
 };

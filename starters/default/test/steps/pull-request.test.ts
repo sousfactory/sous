@@ -26,11 +26,11 @@ const minor: Event = {
 };
 
 /** This step's answer on an earlier visit, as the run's event log holds it. */
-const answered = (output: Record<string, unknown>, iteration = 1): Event => ({
+const answered = (output: Record<string, unknown>, iteration = 1, step = "pull-request"): Event => ({
   type: "output",
   at: "2026-10-02T10:00:00.000Z",
   spanId: `r1-${iteration + 1}`,
-  step: "pull-request",
+  step,
   iteration,
   scope: "1",
   envelope: { summary: "s", commits: [], output: { url: URL, number: 7, ...output } },
@@ -322,13 +322,78 @@ describe("pull-request", () => {
     expect(f.sandbox.execs).toEqual([GET_URL]);
   });
 
-  it("an open PR the run never recorded (a crash after gh pr create): turns on auto-merge, posts the link and answers open with autoMerge, pushing and creating nothing", async () => {
+  it("an open PR the run never recorded (a crash after gh pr create): turns on auto-merge and posts the link once, answers open with autoMerge, creating nothing and pushing nothing the remote holds", async () => {
     const f = setup({ [LIST]: listed(pr()) }, {}, "origin", [minor]);
     const out = await pullRequest(f.ctx, { baseBranch: "main" });
     expect(out).toEqual({ summary: `awaiting review: ${URL}`, commits: [], output: { state: "open", url: URL, number: 7, autoMerge: true } });
     expect(f.sandbox.execs).toEqual([GET_URL, LIST, autoMergeCommand(ACME, 7, MESSAGE)]);
     expect(f.git.pushed).toEqual([]);
     expect(f.tracker.posted).toEqual([{ issue: "1", body: `Pull request opened: ${URL} (squash auto-merge on)` }]);
+  });
+
+  it("an output of another step carrying the PR's URL is no earlier answer: its reviewId leaves the review unanswered, and alone it leaves the PR unannounced", async () => {
+    const other = answered({ state: "changes", reviewId: 3 }, 2, "review-full");
+    const reviews = [{ id: 3, state: "CHANGES_REQUESTED", body: "Please rename.", commit_id: "sha0" }];
+    const f = setup(
+      { [LIST]: listed(pr({ reviewDecision: "CHANGES_REQUESTED" })), [reviewsCommand(ACME, 7)]: ok(JSON.stringify(reviews)), [reviewCommentsCommand(ACME, 7, 3)]: ok("[]") },
+      {},
+      "origin",
+      [minor, OPENED, other],
+    );
+    expect((await pullRequest(f.ctx, { baseBranch: "main" })).output).toEqual({ state: "changes", url: URL, number: 7, review: "Please rename.", reviewId: 3 });
+
+    const alone = setup({ [LIST]: listed(pr()) }, {}, "origin", [minor, other]);
+    expect((await pullRequest(alone.ctx, { baseBranch: "main" })).output).toEqual({ state: "open", url: URL, number: 7, autoMerge: true });
+    expect(alone.sandbox.execs).toEqual([GET_URL, LIST, autoMergeCommand(ACME, 7, MESSAGE)]);
+    expect(alone.tracker.posted).toEqual([{ issue: "1", body: `Pull request opened: ${URL} (squash auto-merge on)` }]);
+  });
+
+  /** Records how many pushes had happened when auto-merge was requested. */
+  const pushesAtAutoMerge = (f: ReturnType<typeof setup>): number[] => {
+    const seen: number[] = [];
+    const exec = f.sandbox.exec.bind(f.sandbox);
+    f.sandbox.exec = async (command, options) => {
+      if (command.includes(" --auto ")) seen.push(f.git.pushed.length);
+      return exec(command, options);
+    };
+    return seen;
+  };
+
+  it("a rerun after --restart on an open PR with the local head ahead pushes it before requesting auto-merge", async () => {
+    const f = setup({ [LIST]: listed(pr({ headRefOid: "before" })) }, { remoteHeads: { [BRANCH]: "before" } }, "origin", [minor]);
+    const seen = pushesAtAutoMerge(f);
+    expect((await pullRequest(f.ctx, { baseBranch: "main" })).output).toEqual({ state: "open", url: URL, number: 7, autoMerge: true });
+    expect(f.git.pushed).toEqual([{ remote: "origin", branch: BRANCH, sha: "sha0" }]);
+    expect(seen).toEqual([1]);
+  });
+
+  it("a rerun after --restart on an issue that already names the PR posts no second link", async () => {
+    const f = setup({ [LIST]: listed(pr()) }, {}, "origin", [minor]);
+    await f.tracker.comment("1", `Pull request opened: ${URL} (squash auto-merge on)`);
+    expect((await pullRequest(f.ctx, { baseBranch: "main" })).output).toEqual({ state: "open", url: URL, number: 7, autoMerge: true });
+    expect(f.tracker.posted).toHaveLength(1);
+  });
+
+  it("a rerun after --restart on a PR with auto-merge already on requests none, and says it is on", async () => {
+    const f = setup({ [LIST]: listed(pr({ autoMergeRequest: { mergeMethod: "SQUASH" } })) }, {}, "origin", [minor]);
+    expect((await pullRequest(f.ctx, { baseBranch: "main" })).output).toEqual({ state: "open", url: URL, number: 7, autoMerge: true });
+    expect(f.sandbox.execs).toEqual([GET_URL, LIST]);
+    expect(f.tracker.posted).toEqual([{ issue: "1", body: `Pull request opened: ${URL} (squash auto-merge on)` }]);
+  });
+
+  it("a PR a human opened from the branch: pushed, announced once, auto-merge requested once; the next visit repeats neither", async () => {
+    const f = setup({ [LIST]: listed(pr({ headRefOid: "human" })) }, { remoteHeads: { [BRANCH]: "human" } }, "origin", []);
+    const seen = pushesAtAutoMerge(f);
+    const out = await pullRequest(f.ctx, { baseBranch: "main" });
+    expect(out.output).toEqual({ state: "open", url: URL, number: 7, autoMerge: true });
+    expect(seen).toEqual([1]);
+    expect(f.sandbox.execs.filter((c) => c.includes(" --auto "))).toHaveLength(1);
+    expect(f.tracker.posted).toEqual([{ issue: "1", body: `Pull request opened: ${URL} (squash auto-merge on)` }]);
+
+    const next = setup({ [LIST]: listed(pr({ autoMergeRequest: {} })) }, {}, "origin", [OPENED]);
+    await pullRequest(next.ctx, { baseBranch: "main" });
+    expect(next.sandbox.execs).toEqual([GET_URL, LIST]);
+    expect(next.tracker.posted).toEqual([]);
   });
 
   it("a merged PR whose branch is gone (a crash after the clean-up): labels, comments and answers merged without touching the worktree", async () => {
