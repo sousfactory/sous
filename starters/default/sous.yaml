@@ -8,9 +8,11 @@
 # shared, labels), with repo read from the checkout's origin; it has no defaults.
 
 baseBranch: main                                  # runs fork from it; merge squashes onto it
+# remote: origin                                  # no default: a blocked run pushes its branch here, a re-entry fast-forwards from it; feature's pull-request step needs it
 branch: feature/${{ issue.id }}-${{ slug }}       # run branch; slug = first four words of the issue title
 lifecycle: core                                   # the run claims, blocks and closes its issue; steps: the core only reads the tracker
 idleTimeoutSeconds: 1800                          # an agent call fails once it has printed nothing for this long
+recheckMinutes: 10                                # sous watch sets <labels>:ready on this machine's runs waiting on a decision this often; 0 off
 uiPort: 4680                                      # sous ui listens on 127.0.0.1:<uiPort>; give each project on one machine its own
 
 specsDir: ../specs                                # <specsDir>/<issue>-<slug>/spec.md, written by /sous-plan

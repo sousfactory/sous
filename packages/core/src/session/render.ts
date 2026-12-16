@@ -24,6 +24,8 @@ type OpenSpan = { step: string; openedAt: number; agentCalls: number; cost: Cost
 
 const oneLine = (text: string): string => text.trim().replace(/\s*\n\s*/g, " ");
 
+const short = (sha: string): string => sha.slice(0, 7);
+
 const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 /**
@@ -120,12 +122,25 @@ export const createRenderer = (log: Logger, prefix = ""): ((event: Event) => voi
         log.info(line(`${step} -> ${event.next} (${duration}${cost})${summary}`));
         return;
       }
+      case "branch.push":
+        if (event.error !== undefined) log.warn(line(`could not push ${event.branch} to ${event.remote}: ${oneLine(event.error)}`));
+        else log.info(line(`pushed ${event.branch} to ${event.remote}`));
+        return;
+      case "branch.sync": {
+        const { branch, remote } = event;
+        if (event.outcome === "fast-forwarded") log.info(line(`fast-forwarded ${branch} from ${remote}`));
+        else if (event.outcome === "level") log.debug(line(`${branch} is level with ${remote} or ahead; nothing to fast-forward`));
+        else if (event.outcome === "missing") log.debug(line(`${remote} has no ${branch}; nothing to fast-forward`));
+        else log.warn(line(`${branch} diverged from ${remote}: local ${short(event.heads.local)}, remote ${short(event.heads.remote ?? "?")}`));
+        return;
+      }
       case "run.end": {
         const duration = elapsed(event.at, runStart);
         const cost = withCost(runCost);
         const at = where();
         const inStep = at !== undefined ? ` in ${at}` : "";
         if (event.outcome === "done") log.info(line(`done in ${duration}${cost}`));
+        else if (event.outcome === "blocked" && event.kind === "decision") log.info(line(`waiting${inStep} after ${duration}${cost}`));
         else if (event.outcome === "blocked") log.warn(line(`blocked${inStep} after ${duration}${cost}`));
         else if (event.outcome === "interrupted") log.warn(line(`interrupted${inStep}`));
         else log.error(line(`crashed${inStep}${event.error !== undefined ? `: ${event.error}` : ""}`));

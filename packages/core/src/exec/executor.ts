@@ -11,7 +11,7 @@
 import { pathToFileURL } from "node:url";
 import { tsImport } from "tsx/esm/api";
 import { logPath } from "../adapters/logs.js";
-import { BLOCKED, DONE, TERMINALS, type LoadedEntry, type Flow } from "../config/flow.js";
+import { BLOCKED, DONE, TERMINALS, type BlockKind, type LoadedEntry, type Flow } from "../config/flow.js";
 import { isAgentic, type Step, type StepEval } from "../config/step.js";
 import { compileCondition, compileTemplate, type Expression, type Scope } from "../expr/compile.js";
 import type { Ctx, Envelope, EvalFn, EvalResult, Inputs, Issue, Prepared, PrepareFn, RunFn, Work } from "../index.js";
@@ -27,7 +27,7 @@ import { buildCtx, ctxPlaceholders, type CtxWrites } from "./ctx.js";
 import { AgentOutputError, AgentProcessError, SousError } from "./errors.js";
 import { renderPrompt, retryPrompt } from "./prompt.js";
 import { shellEnv, shellEnvelope } from "./shell.js";
-import { addAgentCost, forgetPrepared, openVisit, scopeKey, stepsOf, updateVisit, type Session } from "./scope.js";
+import { addAgentCost, dropSummary, forgetPrepared, openVisit, scopeKey, stepsOf, updateVisit, type Session } from "./scope.js";
 import { validator } from "../config/schema.js";
 
 export type ExecutorPorts = {
@@ -50,13 +50,19 @@ export type ExecutorPorts = {
   clock: () => Date;
   /** `ctx.baseBranch`: the `baseBranch` setting. */
   baseBranch: string;
+  /** `ctx.remote`: the `remote` setting, absent when it is unset. */
+  remote?: string;
   /** Absolute paths. */
   templatesDir: string;
   logsDir: string;
   /** Fallback for the span's head sha once a step has removed the worktree. */
   repoRoot: string;
-  /** Called after every transition; `to` is a step id, `done` or `blocked`. */
-  onTransition: (session: Session, to: string) => Promise<void>;
+  /**
+   * Called after every transition; `to` is a step id, `done` or `blocked`.
+   * A session it returns replaces the run's and is persisted (the lifecycle
+   * records the block comment it posted).
+   */
+  onTransition: (session: Session, to: string) => Promise<Session | void>;
   /**
    * For a warning about a moment that has no event. A moment that has one
    * is shown by rendering its event (`session/render.ts`), never written here.
@@ -88,7 +94,7 @@ export const agentFailureLog = (error: AgentProcessError): string =>
     ? `${error.message}\n\n${error.logPath !== undefined ? `Agent log (${error.logPath}):` : "Agent log:"}\n${error.logTail}`
     : error.message;
 
-type CompiledRoute = { to: string; when?: Expression };
+type CompiledRoute = { to: string; when?: Expression; kind?: BlockKind };
 
 /** Compiled once per run, so a syntax error fails the run before any step does work. */
 type CompiledEntry = { with: Record<string, Expression>; resume?: Expression; routes: CompiledRoute[] };
@@ -96,7 +102,7 @@ type CompiledEntry = { with: Record<string, Expression>; resume?: Expression; ro
 const compileEntry = (entry: LoadedEntry): CompiledEntry => ({
   with: Object.fromEntries(Object.entries(entry.with).map(([name, value]) => [name, compileTemplate(value)])),
   ...(entry.resume !== undefined ? { resume: compileTemplate(entry.resume) } : {}),
-  routes: entry.routes.map((r) => ({ to: r.to, ...(r.when !== undefined ? { when: compileCondition(r.when) } : {}) })),
+  routes: entry.routes.map((r) => ({ to: r.to, ...(r.when !== undefined ? { when: compileCondition(r.when) } : {}), ...(r.kind !== undefined ? { kind: r.kind } : {}) })),
 });
 
 const describe = (error: unknown): string => (error instanceof Error ? error.message : String(error));
@@ -114,7 +120,7 @@ export const evaluateWith = (id: string, templates: Record<string, Expression>, 
   );
 
 /** A route without `when` always matches. */
-export const firstMatch = (id: string, routes: readonly CompiledRoute[], scope: Scope): string => {
+export const firstMatch = (id: string, routes: readonly CompiledRoute[], scope: Scope): CompiledRoute => {
   const matched = routes.find((route, i) => {
     if (route.when === undefined) return true;
     try {
@@ -124,7 +130,7 @@ export const firstMatch = (id: string, routes: readonly CompiledRoute[], scope: 
     }
   });
   if (matched === undefined) throw new SousError(`${id}: no route matched`);
-  return matched.to;
+  return matched;
 };
 
 /** Anything that is not a non-empty string means a fresh session. */
@@ -197,7 +203,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
   let spanCount = 0;
   let spanId = "";
 
-  const deps = { issue: ports.issue, spec: ports.spec(session.specDir), flow: flow.name, branch: session.branch, baseBranch: ports.baseBranch, repoRoot: ports.repoRoot, templatesDir, sandbox, git, tracker, events, repoLock: ports.repoLock };
+  const deps = { issue: ports.issue, spec: ports.spec(session.specDir), flow: flow.name, branch: session.branch, baseBranch: ports.baseBranch, ...(ports.remote !== undefined ? { remote: ports.remote } : {}), repoRoot: ports.repoRoot, templatesDir, sandbox, git, tracker, events, repoLock: ports.repoLock };
   const ctxFor = (iteration?: number, writes?: CtxWrites): Ctx =>
     buildCtx(deps, { work, specDir: session.specDir, workProgress: session.workProgress, previous: session.previous, ...(iteration !== undefined ? { iteration } : {}) }, writes);
   const scopeFor = (ctx: Ctx, res?: EvalResult, result?: Envelope, prepared?: Prepared): Scope => ({ ctx, steps: stepsOf(session), res, result, prepared });
@@ -395,7 +401,7 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     let nextPrompt = prompt;
     let last: VisitResult | undefined;
 
-    const recorded: Envelope | undefined = mode !== "first" && record?.output !== undefined ? { summary: "", commits: record.commits, output: record.output } : undefined;
+    const recorded: Envelope | undefined = mode !== "first" && record?.output !== undefined ? { summary: record.summary ?? "", commits: record.commits, output: record.output } : undefined;
     const evalFirst = mode !== "first" ? step.eval !== undefined || recorded !== undefined : prepared?.agent === "on-fail";
     if (evalFirst) {
       const res = await evaluate(step, inputs, 0, recorded, prepared);
@@ -471,17 +477,26 @@ export const runFlow = async (flow: Flow, initial: Session, ports: ExecutorPorts
     const inputs = evaluateWith(entry.id, c.with, scopeFor(ctxFor()));
     const visit = isAgentic(entry.step) ? await runAgentic(entry, c, key, inputs, mode) : await runDeterministic(entry, key, inputs);
 
-    session = updateVisit(session, entry.id, { ok: visit.res.ok, log: visit.res.log, output: visit.envelope?.output, commits: visit.envelope?.commits ?? [] }, key);
-    const next = visit.exhausted ? BLOCKED : firstMatch(entry.id, c.routes, scopeFor(ctxFor(visit.iteration), visit.res, visit.envelope, visit.prepared));
+    // The last envelope's summary, so a block comment can quote it without the event log; none clears an older one.
+    const summary = visit.envelope?.summary.trim() ?? "";
+    session = updateVisit(session, entry.id, { ok: visit.res.ok, log: visit.res.log, output: visit.envelope?.output, commits: visit.envelope?.commits ?? [], summary }, key);
+    if (summary === "") session = dropSummary(session, entry.id, key);
+    // Only a declared route can mark a decision: an exhausted step is always a fix.
+    const route: CompiledRoute = visit.exhausted ? { to: BLOCKED, kind: "fix" } : firstMatch(entry.id, c.routes, scopeFor(ctxFor(visit.iteration), visit.res, visit.envelope, visit.prepared));
+    const next = route.to;
     if (!byId.has(next) && !TERMINALS.includes(next)) throw new SousError(`flow "${flow.name}" has no step "${next}"`);
 
     const head = await headSha();
     const at = clock();
     await emit({ type: "span.close", spanId, ok: visit.res.ok, next, ...(head !== undefined ? { headSha: head } : {}), scopeAfter: scopeKey(session.work) }, at);
-    session = transition(session, entry.id, next, at, visit.res.ok);
+    session = transition(session, entry.id, next, at, visit.res.ok, route.kind);
     if (byId.has(next)) session = forgetPrepared(session, next);
     await persist(session);
-    await ports.onTransition(session, next);
+    const after = await ports.onTransition(session, next);
+    if (after !== undefined) {
+      session = after;
+      await persist(session);
+    }
 
     if (next === DONE || next === BLOCKED) break;
   }

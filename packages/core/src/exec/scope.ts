@@ -4,6 +4,7 @@
  * sub-issue. Scopes are never deleted. Pure functions; the store persists,
  * `session/update.ts` holds the other mutations.
  */
+import type { BlockKind } from "../config/flow.js";
 import type { StepRecord, StepsScope, WorkRecord } from "../index.js";
 
 export const SCHEMA_VERSION = 10;
@@ -35,6 +36,13 @@ export type Session = {
   iterations: Record<string, number>;
   /** The run stopped at `current` and waits for a human. */
   blocked: boolean;
+  /** What the block asks of the human, set with `blocked` (`fix` after an exhausted step), dropped by the re-entry. */
+  blockedKind?: BlockKind;
+  /**
+   * The last block comment the lifecycle posted for this run, with the kind
+   * it was for: a later block with the same kind and text posts nothing new.
+   */
+  lastBlock?: { kind: BlockKind; comment: string };
   /**
    * The lifecycle has closed the issue of a run at `done`. Recorded apart
    * from `current`, which the executor persists first: a close that fails
@@ -116,3 +124,11 @@ export const forgetPrepared = (session: Session, id: string, key: string = scope
 };
 
 export const recordVisit = (session: Session, id: string, visit: Visit): Session => updateVisit(openVisit(session, id), id, visit);
+
+/** A visit whose last envelope had no summary keeps none, not an older visit's. */
+export const dropSummary = (session: Session, id: string, key: string = scopeKey(session.work)): Session => {
+  const current = session.scopes[key]?.[id];
+  if (current?.summary === undefined) return session;
+  const { summary: _dropped, ...rest } = current;
+  return withRecord(session, key, id, rest);
+};

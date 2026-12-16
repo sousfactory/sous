@@ -2,7 +2,9 @@
  * `sous run <issue> [--flow <name>] [--restart] [--log <level>]`: everything around the
  * executor (flow resolution, validation, lock, session, sandbox, run
  * segment, signals). Re-entry after `blocked` and resume after a crash
- * need nothing here; the executor reads both from the session.
+ * are the executor's, read from the session; with a `remote` set, this
+ * command pushes the branch on the way into `blocked` and fast-forwards it
+ * on the way back out.
  */
 import { randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
@@ -15,7 +17,7 @@ import { exec } from "../adapters/exec.js";
 import { createLogger } from "../adapters/logger.js";
 import { worktreePathFor, type OpenSandbox } from "../adapters/sandbox.js";
 import { ENGINE_VERSION, engineCheckOf, engineRefusalOf } from "../config/engine.js";
-import { acceptsLabels, BLOCKED, DONE, loadFlow, type Flow } from "../config/flow.js";
+import { acceptsLabels, BLOCKED, DONE, loadFlow, type BlockKind, type Flow } from "../config/flow.js";
 import { flowLabelsOf, resolveFlow } from "../config/resolve.js";
 import { messageOf } from "../config/schema.js";
 import { loadSettings, projectDirs, SETTINGS_FILE } from "../config/settings.js";
@@ -24,12 +26,12 @@ import { InterruptedError } from "../exec/errors.js";
 import { runFlow } from "../exec/executor.js";
 import type { Session } from "../exec/scope.js";
 import type { Issue, Work } from "../index.js";
-import { createLifecycle } from "../lifecycle.js";
+import { createLifecycle, type BranchPush } from "../lifecycle.js";
 import type { Git } from "../ports/git.js";
 import type { EventLog } from "../ports/eventlog.js";
 import { chooseLevel, type Logger, type LogLevel } from "../ports/logger.js";
 import type { Tracker } from "../ports/tracker.js";
-import type { RunOutcome } from "../session/events.js";
+import type { BranchSyncEvent, RunOutcome } from "../session/events.js";
 import { branchName, eventsFile, existingSpecDirName, runDir, sessionFile, specDirName } from "../session/paths.js";
 import { createRenderer } from "../session/render.js";
 import { readSpec } from "../session/spec.js";
@@ -217,6 +219,25 @@ const specEntries = (specsDir: string): Promise<string[]> => readdir(specsDir).c
 const resumePoint = (session: Session, flow: Flow): { step: string; iteration: number } | undefined =>
   session.current === flow.entry && session.history.length === 0 ? undefined : { step: session.current, iteration: session.iterations[session.current] ?? 0 };
 
+/** What a re-entry's fast-forward found, as its `branch.sync` event records it. */
+type BranchSync = Pick<BranchSyncEvent, "remote" | "branch" | "outcome" | "heads">;
+
+/**
+ * Brings the worktree's branch up to the remote's before a re-entry, so the
+ * run goes on from what a human left elsewhere. The remote is asked for its
+ * head first: a branch it does not hold is nothing to fetch, and the heads
+ * name both sides when they diverged. A failure to reach the remote is not
+ * swallowed: the run would otherwise go on from a branch the human moved on.
+ */
+const syncBranch = async (git: Git, worktree: string, branch: string, remote: string): Promise<BranchSync> => {
+  const local = await git.headSha(worktree);
+  const remoteHead = await git.remoteHead(worktree, branch, remote);
+  if (remoteHead === undefined) return { remote, branch, outcome: "missing", heads: { local } };
+  const heads = { local, remote: remoteHead };
+  if (!(await git.fastForward(worktree, branch, remote))) return { remote, branch, outcome: "diverged", heads };
+  return { remote, branch, outcome: (await git.headSha(worktree)) === local ? "level" : "fast-forwarded", heads };
+};
+
 /**
  * Why `sous run` refuses the project at `root` of `repoRoot` under the engine `version`,
  * or undefined when it may go on: an `engine:` that is missing, invalid or not satisfied.
@@ -294,12 +315,12 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
   // the run's own ends may both get here.
   let segment: { events: EventLog; runId: string; started: Promise<void> } | undefined;
   let ended = false;
-  const endRun = async (outcome: RunOutcome, error?: string): Promise<void> => {
+  const endRun = async (outcome: RunOutcome, error?: string, kind?: BlockKind): Promise<void> => {
     if (segment === undefined || ended) return;
     ended = true;
     try {
       await segment.started;
-      await segment.events.append({ type: "run.end", at: clock().toISOString(), runId: segment.runId, outcome, ...(error !== undefined ? { error } : {}) });
+      await segment.events.append({ type: "run.end", at: clock().toISOString(), runId: segment.runId, outcome, ...(error !== undefined ? { error } : {}), ...(kind !== undefined ? { kind } : {}) });
     } catch (error: unknown) {
       err(`sous run: could not record the ${outcome} run: ${messageOf(error)}`);
     }
@@ -370,7 +391,12 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
     // The engine of the latest start: a resumed run records the one that carries it on.
     let session: Session = { ...(existing ?? createSession({ flow: flow.name, issue: issue.id, title: issue.title, branch, specDir, entry: flow.entry })), engine: engineVersion };
     const persist = filePersist(sessionFile(runs, issue.id));
-    const lifecycle = createLifecycle({ tracker, issue: issue.id, mode: flow.lifecycle ?? settings.lifecycle });
+    const lifecycle = createLifecycle({
+      tracker,
+      issue: issue.id,
+      mode: flow.lifecycle ?? settings.lifecycle,
+      resumption: { recheckMinutes: settings.recheckMinutes, labels: settings.tracker?.labels ?? "sous" },
+    });
     // The executor records `done` before the issue is closed, so the close
     // has its own mark: one that failed, or never ran because the process
     // ended in between, is retried here instead of being skipped for good.
@@ -392,6 +418,12 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
     // An interrupt before the segment opened leaves nothing to close.
     if (interruption !== undefined) return await interruption;
     log.info(`${existing === undefined ? "starting" : "resuming"} ${issue.ref} at ${session.current} in ${sandbox.worktreePath}`);
+
+    // Only a re-entry after `blocked` fetches: its branch was pushed and may
+    // have been changed elsewhere. A first start has nothing out there, and a
+    // crash rerun (never blocked) never pushed. Before the spec is read, so an
+    // amended spec on the remote is the one this run reads.
+    const sync = session.blocked && settings.remote !== undefined ? await syncBranch(git, sandbox.worktreePath, session.branch, settings.remote) : undefined;
 
     // The spec travels with the branch: it is read from the worktree on every
     // start, so an amendment committed there reaches the next run, and a run
@@ -424,6 +456,31 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
     });
     segment = { events, runId, started };
     await started;
+    if (sync !== undefined) await events.append({ type: "branch.sync", at: clock().toISOString(), runId, ...sync });
+
+    // Neither side is lost: the run stays blocked where it was, without a visit, until a human reconciles them.
+    if (sync?.outcome === "diverged") {
+      session = await lifecycle.diverged(session, sandbox.worktreePath, { remote: sync.remote, branch: sync.branch, local: sync.heads.local, remoteHead: sync.heads.remote ?? "" });
+      await persist(session);
+      await endRun("blocked", undefined, "fix");
+      log.info(`${issue.ref} blocked in ${session.current}; see the issue comment`);
+      return 1;
+    }
+
+    // On the way into `blocked`, before the comment that names where the branch went.
+    // A failed push leaves the run blocked as it is; the comment says the branch stayed here.
+    const pushBranch = async (branch: string, remote: string): Promise<BranchPush> => {
+      let sha = "";
+      let error: string | undefined;
+      try {
+        sha = await git.headSha(sandbox.worktreePath);
+        await git.push(sandbox.worktreePath, branch, remote);
+      } catch (e: unknown) {
+        error = messageOf(e);
+      }
+      await events.append({ type: "branch.push", at: clock().toISOString(), runId, remote, branch, sha, ...(error !== undefined ? { error } : {}) });
+      return { remote, branch, ...(error !== undefined ? { error } : {}) };
+    };
 
     // Claimed on every start, so a resumed run takes the issue back from `blocked`.
     await lifecycle.claim(session.branch);
@@ -442,10 +499,15 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
         repoLock: createRepoLock(repoLockPath(root), { pid: deps.pid ?? process.pid, issue: issue.id }, deps.isAlive ?? isProcessAlive),
         clock,
         baseBranch: settings.baseBranch,
+        ...(settings.remote !== undefined ? { remote: settings.remote } : {}),
         templatesDir: dirs.templates,
         logsDir: dirs.logs,
         repoRoot,
-        onTransition: (s, to) => (to === BLOCKED ? lifecycle.block(s, sandbox.worktreePath) : Promise.resolve()),
+        onTransition: async (s, to) => {
+          if (to !== BLOCKED) return;
+          const push = settings.remote !== undefined ? await pushBranch(s.branch, settings.remote) : undefined;
+          return lifecycle.block(s, sandbox.worktreePath, push);
+        },
         log,
         runId,
       });
@@ -463,9 +525,16 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
         throw error;
       }
     }
-    await endRun(final.blocked ? "blocked" : "done");
-    log.info(final.blocked ? `${issue.ref} blocked in ${final.current}; see the issue comment` : `${issue.ref}: ${final.current}`);
-    return final.blocked ? 1 : 0;
+    if (!final.blocked) {
+      await endRun("done");
+      log.info(`${issue.ref}: ${final.current}`);
+      return 0;
+    }
+    // A decision block did what it was asked and waits for a verdict taken elsewhere: not a failure.
+    const kind = final.blockedKind ?? "fix";
+    await endRun("blocked", undefined, kind);
+    log.info(`${issue.ref} ${kind === "decision" ? "waiting" : "blocked"} in ${final.current}; see the issue comment`);
+    return kind === "decision" ? 0 : 1;
   } catch (error) {
     if (interruption !== undefined) return await interruption;
     throw error;

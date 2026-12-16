@@ -22,6 +22,8 @@ export type CtxDeps = {
   branch: string;
   /** `ctx.baseBranch`: the `baseBranch` setting, the branch the worktree forked from. */
   baseBranch: string;
+  /** `ctx.remote`: the `remote` setting, undefined when it is unset. */
+  remote?: string;
   /** The repository checkout (`merge` squashes there). */
   repoRoot: string;
   /** Absolute `.sous/templates`. */
@@ -88,6 +90,7 @@ export const buildCtx = (deps: CtxDeps, state: CtxState, writes?: CtxWrites): Ct
     work: state.work,
     branch: deps.branch,
     baseBranch: deps.baseBranch,
+    ...(deps.remote !== undefined ? { remote: deps.remote } : {}),
     worktree,
     repoRoot: deps.repoRoot,
     specDir: state.specDir,

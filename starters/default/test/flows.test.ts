@@ -104,12 +104,14 @@ type Scenario = {
   /** The `baseBranch` setting the run is on (default `main`). */
   baseBranch?: string;
   exec?: FakeSandboxOptions["exec"];
+  /** The `remote` setting (`ctx.remote`); unset by default. */
+  remote?: string;
 };
 
 const worktrees: string[] = [];
 afterEach(() => Promise.all(worktrees.splice(0).map((w) => rm(w, { recursive: true, force: true }))));
 
-const setup = async ({ labels, moves = 1, conflict = false, stale = 0, subIssues = [], spec = true, agent, baseBranch = "main", exec = {} }: Scenario): Promise<FakePorts> => {
+const setup = async ({ labels, moves = 1, conflict = false, stale = 0, subIssues = [], spec = true, agent, baseBranch = "main", exec = {}, remote }: Scenario): Promise<FakePorts> => {
   const worktree = await mkdtemp(join(tmpdir(), "sous-project-"));
   worktrees.push(worktree);
   if (spec) await writeSpec(worktree);
@@ -136,7 +138,14 @@ const setup = async ({ labels, moves = 1, conflict = false, stale = 0, subIssues
     return false;
   };
   const sandbox = fakeSandbox({ worktreePath: worktree, branch: BRANCH, agent: typeof agent === "function" ? agent(git, worktree) : agent, exec });
-  return portsOf(sandbox, { baseBranch, repoRoot, tracker, git, issue: { id: target.id, ref: target.ref, title: target.title, body: target.body, labels: target.labels } });
+  // What the branch was pushed at is what the remote holds: the next visit finds nothing to push.
+  const push = git.push.bind(git);
+  git.push = async (cwd, branch, to) => {
+    await push(cwd, branch, to);
+    const sha = git.pushed.at(-1)?.sha;
+    if (sha !== undefined) git.state.remoteHeads[branch] = sha;
+  };
+  return portsOf(sandbox, { baseBranch, repoRoot, tracker, git, ...(remote !== undefined ? { remote } : {}), issue: { id: target.id, ref: target.ref, title: target.title, body: target.body, labels: target.labels } });
 };
 
 const sequence = (ports: FakePorts): string[] => ports.transitions.map((t) => t.from);
@@ -213,38 +222,63 @@ describe("bench", () => {
   });
 });
 
+/** What `gh` answers in the feature tests: the PR list by the step's command, the reviews and their comments; anything else falls through to the scripted shell. */
+type Gh = { prs: Record<string, unknown>[]; reviews?: unknown[]; comments?: unknown[] };
+const PR_URL = "https://github.com/acme/app/pull/7";
+const pr = (fields: Record<string, unknown> = {}): Record<string, unknown> => ({ number: 7, url: PR_URL, state: "OPEN", mergedAt: null, mergeCommit: null, reviewDecision: "", autoMergeRequest: null, mergeStateStatus: "CLEAN", ...fields });
+const withGh = (ports: FakePorts, gh: Gh): FakePorts => {
+  const exec = ports.sandbox.exec.bind(ports.sandbox);
+  ports.sandbox.exec = async (command, options) => {
+    const out = await exec(command, options);
+    if (command.startsWith("gh pr list")) return ok(JSON.stringify(gh.prs));
+    if (command.startsWith("gh pr create")) {
+      gh.prs = [pr()];
+      return ok(`${PR_URL}\n`);
+    }
+    if (/^gh api '.*\/reviews\?/.test(command)) return ok(JSON.stringify(gh.reviews ?? []));
+    if (/^gh api '.*\/comments\?/.test(command)) return ok(JSON.stringify(gh.comments ?? []));
+    return out;
+  };
+  return ports;
+};
+const ghCommands = (ports: FakePorts): string[] => ports.sandbox.execs.filter((c) => c.startsWith("gh ")).map((c) => c.split(" ").slice(0, 3).join(" "));
+/** A fix answer that commits in the fake repository, so the branch is ahead of what the PR shows. */
+const fixedIn = (git: FakeGit, worktree: string, session: string): AgentScript => async () => {
+  const sha = (await git.commit(worktree, "address the review")) ?? "none";
+  return agentResult(session, { summary: "fixed", commits: [sha], output: { filesTouched: ["src/A.kt"], testsRun: ["npm test"] } });
+};
+/** Where a feature run stops once the PR is open: the pull-request step, blocked as a decision. */
+const WAITING = { current: "pull-request", blocked: true, blockedKind: "decision" };
+
 describe("feature", () => {
   const feature = (): Flow => loadFlow(flowFile("feature"), { stepsDir });
+  const featureSetup = async (scenario: Scenario, gh: Gh = { prs: [] }): Promise<FakePorts> => withGh(await setup({ ...scenario, remote: "origin" }), gh);
 
-  it("syncs again when main moved after the last sync, and merges once", async () => {
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], stale: 1, agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf"), reviewed("rf2")] });
+  it("builds and reviews two sub-issues, closes each, syncs, reviews in full, opens the pull request and waits on it as a decision; a re-entry on the merged PR is done", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup(
+      {
+        labels: ["type:feature"],
+        subIssues: ["14", "15"],
+        agent: [holds(), built("b14"), reviewed("r14"), holds(), built("b15"), reviewed("r15"), reviewed("rf")],
+      },
+      gh,
+    );
 
-    const session = await walk(feature(), ports);
+    const waiting = await walk(feature(), ports);
 
-    expect(sequence(ports).slice(-8)).toEqual(["sync", "review-full", "sync", "merge", "sync", "review-full", "sync", "merge"]);
-    expect(session.current).toBe("done");
-    expect(ports.git.calls.filter((c) => c.startsWith("squashMerge"))).toHaveLength(1);
-  });
-
-  it("builds and reviews two sub-issues, closes each, syncs, reviews in full, syncs again and merges", async () => {
-    const ports = await setup({
-      labels: ["type:feature"],
-      subIssues: ["14", "15"],
-      agent: [holds(), built("b14"), reviewed("r14"), holds(), built("b15"), reviewed("r15"), reviewed("rf")],
-    });
-
-    const session = await walk(feature(), ports);
-
-    expect(sequence(ports)).toEqual(["init", "next-work", "check-issue", "implement", "review", "close-work", "next-work", "check-issue", "implement", "review", "close-work", "next-work", "sync", "review-full", "sync", "merge"]);
-    expect(session.current).toBe("done");
-    expect(session.blocked).toBe(false);
-    expect(session.work).toBe(ISSUE);
-    expect(session.specDir).toBe("specs/12-some-feature");
-    expect(session.workProgress).toEqual({ "12": { state: "done", commits: ["sha1"] }, "14": { state: "done", commits: ["b14"] }, "15": { state: "done", commits: ["b15"] } });
-    expect(Object.keys(session.scopes).sort()).toEqual(["12", "14", "15"]);
-    expect(session.scopes["14"]?.["review"]).toMatchObject({ visits: 1, ok: true, session: "r14" });
-    expect(session.scopes["12"]?.["review-full"]).toMatchObject({ visits: 1, ok: true });
-    expect(session.scopes["12"]?.["merge"]).toMatchObject({ ok: true, output: { sha: "sha1" } });
+    expect(sequence(ports)).toEqual(["init", "next-work", "check-issue", "implement", "review", "close-work", "next-work", "check-issue", "implement", "review", "close-work", "next-work", "sync", "review-full", "sync", "pull-request"]);
+    expect(waiting).toMatchObject(WAITING);
+    expect(ports.transitions.at(-1)).toEqual({ from: "pull-request", to: "blocked", ok: true });
+    expect(waiting.work).toBe(ISSUE);
+    expect(waiting.specDir).toBe("specs/12-some-feature");
+    expect(Object.keys(waiting.scopes).sort()).toEqual(["12", "14", "15"]);
+    expect(waiting.scopes["14"]?.["review"]).toMatchObject({ visits: 1, ok: true, session: "r14" });
+    expect(waiting.scopes["12"]?.["review-full"]).toMatchObject({ visits: 1, ok: true });
+    expect(waiting.scopes["12"]?.["pull-request"]).toMatchObject({ ok: true, output: { state: "open", url: PR_URL, number: 7, autoMerge: true } });
+    expect(ports.git.pushed).toEqual([{ remote: "origin", branch: BRANCH, sha: "merge1" }]);
+    expect(ghCommands(ports)).toEqual(["gh pr list", "gh pr create", "gh pr merge"]);
+    expect(ports.sandbox.execs.find((c) => c.startsWith("gh pr create"))).toContain("--title 'feat(#12): Some feature'");
 
     const prompts = ports.sandbox.requests.map((r) => r.prompt);
     // Each child is checked against the code before it is built.
@@ -266,41 +300,129 @@ describe("feature", () => {
 
     // The verify checks run three times: after each implement, and in sync's eval after the merge brought main in.
     expect(ports.events.of("prepare.end").map((e) => e.agent)).toEqual(["always", "always", "on-fail", "never"]);
-    expect(ports.sandbox.execs).toEqual([DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test"]);
+    expect(ports.sandbox.execs.filter((c) => !c.startsWith("gh "))).toEqual([DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test", DIFF_COMMAND, "npm test"]);
     expect(ports.tracker.issues.get("14")?.state).toBe("closed");
     expect(ports.tracker.issues.get("15")?.state).toBe("closed");
-    // The harness runs no lifecycle: closing is `sous run`'s, the merge step only labels and comments.
-    expect(ports.tracker.issues.get(ISSUE)).toMatchObject({ state: "open", labels: ["type:feature", "sous:merged"] });
     expect(ports.tracker.posted.map((c) => c.issue)).toEqual(["14", "15", ISSUE]);
-    expect(ports.git.committed.map((c) => c.message)).toEqual(["feat(#12): Some feature"]);
+    expect(ports.tracker.posted.at(-1)?.body).toBe(`Pull request opened: ${PR_URL} (squash auto-merge on)`);
+    expect(ports.git.committed).toEqual([]);
+    expect(ports.sandbox.closed).toBe(false);
+
+    // Merged on GitHub (auto-merge or by hand): the re-entry closes the books.
+    gh.prs = [pr({ state: "MERGED", mergeCommit: { oid: "m12" }, headRefOid: "merge1" })];
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(sequence(ports).slice(16)).toEqual(["pull-request"]);
+    expect(session.current).toBe("done");
+    expect(session.blocked).toBe(false);
+    expect(session.workProgress).toEqual({ "12": { state: "done", commits: ["m12"] }, "14": { state: "done", commits: ["b14"] }, "15": { state: "done", commits: ["b15"] } });
+    expect(ports.git.calls).toContain(`fastForward(${dirname(root)}, main, origin)`);
+    // The harness runs no lifecycle: closing is `sous run`'s, the step only labels and comments.
+    expect(ports.tracker.issues.get(ISSUE)).toMatchObject({ state: "open", labels: ["type:feature", "sous:merged"] });
+    expect(ports.tracker.posted.at(-1)?.body.split("\n")[0]).toBe(`Merged ${PR_URL} into \`main\` as m12: \`feat(#12): Some feature\``);
+    expect(ports.git.committed).toEqual([]);
     expect(ports.sandbox.closed).toBe(true);
   });
 
+  it("walks a changes request through the fix round back to the pull request, which pushes the fix to the same PR and waits again", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: (git, worktree) => [holds(), built("b14"), reviewed("r14"), reviewed("rf"), fixedIn(git, worktree, "f-pr"), reviewed("rf2")] }, gh);
+    const waiting = await walk(feature(), ports);
+    expect(waiting).toMatchObject(WAITING);
+
+    gh.prs = [pr({ reviewDecision: "CHANGES_REQUESTED" })];
+    gh.reviews = [{ id: 31, state: "CHANGES_REQUESTED", body: "Name it total.", commit_id: "merge1" }];
+    gh.comments = [{ path: "src/A.kt", line: 3, body: "rename sum" }];
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(sequence(ports).slice(-6)).toEqual(["pull-request", "pull-request", "fix-review-full", "review-full", "sync", "pull-request"]);
+    expect(session).toMatchObject(WAITING);
+    expect(session.scopes["12"]?.["pull-request"]).toMatchObject({ output: { state: "open", url: PR_URL, number: 7 } });
+    // The reviewer's words are the fix round's input, as a review.
+    const fixPrompt = ports.sandbox.requests.at(-2)?.prompt ?? "";
+    expect(fixPrompt).toContain("Name it total.\nsrc/A.kt:3 rename sum");
+    expect(ports.git.pushed.map((p) => p.sha)).toEqual(["merge1", "sha1"]);
+    expect(ghCommands(ports).filter((c) => c === "gh pr create")).toHaveLength(1);
+  });
+
+  /** The remote base moved (a PR merged on GitHub): the local base learns it only from a fast-forward, after which a sync has something to merge in. */
+  const remoteBaseMoved = (ports: FakePorts): void => {
+    ports.git.state.remoteAhead = true;
+    const fastForward = ports.git.fastForward.bind(ports.git);
+    ports.git.fastForward = async (cwd, branch, remote) => {
+      const moved = ports.git.state.remoteAhead;
+      const out = await fastForward(cwd, branch, remote);
+      if (moved && branch === "main") ports.git.state.upToDate = false;
+      return out;
+    };
+  };
+
+  it("syncs again when the PR conflicts with a base that moved on the remote: the step fast-forwards the local base, sync merges it in, review-full reviews it and the same PR gets it", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf"), reviewed("rf2")] }, gh);
+    const waiting = await walk(feature(), ports);
+
+    gh.prs = [pr({ mergeStateStatus: "DIRTY" })];
+    remoteBaseMoved(ports);
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(sequence(ports).slice(-5)).toEqual(["pull-request", "sync", "review-full", "sync", "pull-request"]);
+    expect(session).toMatchObject(WAITING);
+    expect(ports.git.calls).toContain(`fastForward(${dirname(root)}, main, origin)`);
+    expect(ports.git.pushed.map((p) => p.sha)).toEqual(["merge1", "merge2"]);
+  });
+
+  it("waits instead of syncing in a circle when GitHub still reports a conflict the branch already holds the base for", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf")] }, gh);
+    const waiting = await walk(feature(), ports);
+
+    gh.prs = [pr({ mergeStateStatus: "DIRTY" })];
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(sequence(ports).slice(-2)).toEqual(["pull-request", "pull-request"]);
+    expect(session).toMatchObject(WAITING);
+    expect(session.scopes["12"]?.["pull-request"]?.output).toEqual({ state: "open", url: PR_URL, number: 7 });
+  });
+
+  it("blocks as a fix instead of cleaning up when GitHub merged the PR without commits the branch holds locally", async () => {
+    const gh: Gh = { prs: [] };
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), built("b14"), reviewed("r14"), reviewed("rf")] }, gh);
+    const waiting = await walk(feature(), ports);
+
+    gh.prs = [pr({ state: "MERGED", mergeCommit: { oid: "m12" }, headRefOid: "older" })];
+    const session = await walk(feature(), ports, { session: waiting });
+
+    expect(session).toMatchObject({ current: "pull-request", blocked: true, blockedKind: "fix" });
+    expect(ports.sandbox.closed).toBe(false);
+    expect(ports.git.calls.some((c) => c.startsWith("deleteBranch"))).toBe(false);
+  });
+
   it.each(["holds", "unclear"])("checks each child before it is built, and goes on to implement when the check answers %s", async (verdict) => {
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue(verdict), built("b14"), reviewed("r14"), reviewed("rf")] });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue(verdict), built("b14"), reviewed("r14"), reviewed("rf")] });
 
     const session = await walk(feature(), ports);
 
     expect(sequence(ports).slice(0, 4)).toEqual(["init", "next-work", "check-issue", "implement"]);
-    expect(session.current).toBe("done");
+    expect(session).toMatchObject(WAITING);
     expect(session.scopes["14"]?.["check-issue"]).toMatchObject({ ok: true, output: { verdict } });
     expect(ports.sandbox.requests[0]?.prompt).toContain("#14 Issue #14");
   });
 
   it("hands what the check found diverging in a child to implement and to the child's review, which gets it as a Decisions section", async () => {
     const divergence = ["The issue names src/B.kt; the code is in src/A.kt, where the defect reproduces."];
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], spec: false, agent: [checkedIssue("holds", [GREP], divergence), built("b14"), reviewed("r14"), reviewed("rf")] });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], spec: false, agent: [checkedIssue("holds", [GREP], divergence), built("b14"), reviewed("r14"), reviewed("rf")] });
 
     const session = await walk(feature(), ports);
 
-    expect(session.current).toBe("done");
+    expect(session).toMatchObject(WAITING);
     expect(sequence(ports).slice(0, 5)).toEqual(["init", "next-work", "check-issue", "implement", "review"]);
     expect(ports.sandbox.requests[1]?.prompt).toContain(`- ${divergence[0]}`);
     expect(ports.sandbox.requests[2]?.prompt).toContain(`## Decisions\n\n- ${divergence[0]}`);
   });
 
   it.each(["fixed", "false-premise"])("stops at a child whose check answers %s, with the evidence as the blocked comment, and closes nothing", async (verdict) => {
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue(verdict)] });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue(verdict)] });
 
     const session = await walk(feature(), ports);
 
@@ -315,7 +437,7 @@ describe("feature", () => {
   });
 
   it("goes on to the next child without an agent once the human closed the child the check blocked on", async () => {
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue("fixed"), reviewed("rf")] });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [checkedIssue("fixed"), reviewed("rf")] });
     const blocked = await walk(feature(), ports);
     expect(blocked).toMatchObject({ current: "check-issue", blocked: true });
 
@@ -324,8 +446,8 @@ describe("feature", () => {
     const child = await ports.tracker.getIssue("14");
     const session = await walk(feature(), { ...ports, work: { id: child.id, ref: child.ref, title: child.title, body: child.body } }, { session: blocked });
 
-    expect(session.current).toBe("done");
-    expect(sequence(ports).slice(3)).toEqual(["check-issue", "next-work", "sync", "review-full", "sync", "merge"]);
+    expect(session).toMatchObject(WAITING);
+    expect(sequence(ports).slice(3)).toEqual(["check-issue", "next-work", "sync", "review-full", "sync", "pull-request"]);
     expect(ports.events.of("prepare.end").map((e) => [e.agent, e.reason]).slice(0, 2)).toEqual([
       ["always", undefined],
       ["never", "#14 is closed"],
@@ -334,12 +456,12 @@ describe("feature", () => {
   });
 
   it("reviews and fixes the whole branch against the base when a slice's implement committed nothing", async () => {
-    const ports = await setup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), unchanged("u14"), reviewed("r14", [MAJOR]), built("f14"), reviewed("r14b"), reviewed("rf")] });
+    const ports = await featureSetup({ labels: ["type:feature"], subIssues: ["14"], agent: [holds(), unchanged("u14"), reviewed("r14", [MAJOR]), built("f14"), reviewed("r14b"), reviewed("rf")] });
 
     const session = await walk(feature(), ports);
 
     expect(sequence(ports).slice(0, 8)).toEqual(["init", "next-work", "check-issue", "implement", "review", "fix", "review", "close-work"]);
-    expect(session.current).toBe("done");
+    expect(session).toMatchObject(WAITING);
     const prompts = ports.sandbox.requests.map((r) => r.prompt);
     expect(prompts[2]).toContain("main...HEAD");
     expect(prompts[2]).not.toContain("undefined");

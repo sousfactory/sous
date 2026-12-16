@@ -23,13 +23,14 @@ Three flows:
 | Flow | Accepts | What it does |
 | --- | --- | --- |
 | `task` | `type:task`, `type:bug` | One issue: init → check-issue → plan → implement → review ⇄ fix → sync → review-full ⇄ fix → merge. `check-issue` stops the run when the issue no longer holds against the code; `plan` derives a spec from the issue when the branch has none. |
-| `feature` | `type:feature` | A parent issue delivered sub-issue by sub-issue (next-work → check-issue → implement → review ⇄ fix → close-work, repeated), then synced, reviewed as a whole and merged. |
+| `feature` | `type:feature` | A parent issue delivered sub-issue by sub-issue (next-work → check-issue → implement → review ⇄ fix → close-work, repeated), then synced, reviewed as a whole and landed through a GitHub pull request: the run waits on the review as a decision, a requested change goes to a fix round, a merged PR ends it. Needs `remote:` in `sous.yaml`. |
 | `bench` | any issue | A smoke test: one module step, two agent steps (the second resumes a session), nothing committed, the issue untouched. |
 
 `feature` in one picture: `/sous-plan` turns the parent issue into a spec
 and sub-issues with acceptance criteria; the flow takes the sub-issues one
-by one, reviews the whole branch after the last, and squashes it onto the
-base branch.
+by one, reviews the whole branch after the last, and opens a pull request
+for it; the run waits until the PR is merged, and answers a review that
+requests changes with a fix round.
 
 ```mermaid
 flowchart LR
@@ -40,13 +41,16 @@ flowchart LR
   nw -- none left --> sync --> rf[review-full]
   rf -- findings --> frf[fix] --> rf
   rf -- ok --> sync
-  sync -- main quiet --> merge --> done([done])
-  merge -- main moved --> sync
+  sync -- main quiet --> pr[pull-request]
+  pr -- open --> waiting([blocked: decision])
+  pr -- merged --> done([done])
+  pr -- changes --> frf
+  pr -- conflicts --> sync
 ```
 
 ![The feature flow mid-run in sous ui](https://raw.githubusercontent.com/sousfactory/sous/main/docs/images/feature-flow.png)
 
-Thirteen steps, each with its own `README.md`:
+Fifteen steps, each with its own `README.md`:
 
 | Step | Kind | Does |
 | --- | --- | --- |
@@ -60,7 +64,8 @@ Thirteen steps, each with its own `README.md`:
 | `verify` | eval-only | Runs the project's checks from `steps/verify/eval.ts`; the eval of `implement`, `fix` and `sync-resolve`. |
 | `close-work` | module | Comments the commits on the sub-issue, closes it, marks the work done. |
 | `sync-resolve` | prompt with prepare | Merges the base branch in; the agent runs only on a conflict or failing checks. |
-| `merge` | module | Squashes the branch onto the base branch, cleans up, labels and comments. |
+| `merge` | module | Squashes the branch onto the base branch, cleans up, labels and comments; the end of `task`. |
+| `pull-request` | module | Pushes the branch and opens a squash PR through `gh`, then on each re-entry reads it: merged, changes requested, conflicting, closed or still open; the end of `feature`. |
 | `hello-world`, `tell-a-joke`, `remember` | module, prompt, prompt | The bench; `remember` pins the session resume. |
 
 Plus `skills/` (the vendored skills and `sous-plan`; `INSTALL` also lists

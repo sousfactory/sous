@@ -9,7 +9,7 @@ import type { Event } from "./session/events.js";
 
 export type { Git, Tracker, Event };
 
-export { loadFlow, type LoadedEntry, type Flow, type FlowEntry, type FlowFile, type Route } from "./config/flow.js";
+export { BLOCK_KINDS, loadFlow, type BlockKind, type LoadedEntry, type Flow, type FlowEntry, type FlowFile, type Route } from "./config/flow.js";
 export { loadStep, type Step, type StepInput } from "./config/step.js";
 export { validateProject, type ProjectReport, type ValidationError } from "./config/validate.js";
 export { renderGraph } from "./commands/graph.js";
@@ -38,6 +38,8 @@ export type StepRecord = {
   log: string;
   output: unknown;
   commits: string[];
+  /** The `summary` of the visit's last envelope; absent when it had none, and in records from before it was kept. */
+  summary?: string;
   /** The agent session, so a later entry can continue it with `resume:`. */
   session?: string;
   /** What the step's `prepare` returned on this visit. */
@@ -103,6 +105,11 @@ export type Ctx = {
   readonly branch: string;
   /** The `baseBranch` setting: the branch the run's worktree forked from and lands on. Not a prompt placeholder; a prompt that needs it declares an input. */
   readonly baseBranch: string;
+  /**
+   * The `remote` setting: where a blocked run's branch is pushed and a re-entry
+   * fast-forwards it from. Undefined when the project sets none.
+   */
+  readonly remote?: string;
   /** Absolute path of the worktree the run works in. */
   readonly worktree: string;
   /** The main repository checkout, for work that must happen outside the worktree, such as landing the branch. */

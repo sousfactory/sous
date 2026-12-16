@@ -135,8 +135,35 @@ describe("createRenderer", () => {
       { type: "span.close", at: iso(10), spanId: "r1-1", ok: false, next: "blocked" },
     ];
     expect(render([...closed, { type: "run.end", at: iso(10), runId: "r1", outcome: "blocked" }]).at(-1)).toEqual(["warn", "blocked in review after 10 min, $3.00"]);
+    expect(render([...closed, { type: "run.end", at: iso(10), runId: "r1", outcome: "blocked", kind: "fix" }]).at(-1)).toEqual(["warn", "blocked in review after 10 min, $3.00"]);
+    expect(render([...closed, { type: "run.end", at: iso(10), runId: "r1", outcome: "blocked", kind: "decision" }]).at(-1)).toEqual(["info", "waiting in review after 10 min, $3.00"]);
     expect(render([...opened, { type: "run.end", at: iso(2), runId: "r1", outcome: "interrupted" }]).at(-1)).toEqual(["warn", "interrupted in review"]);
     expect(render([...opened, { type: "run.end", at: iso(2), runId: "r1", outcome: "crashed", error: "git exploded" }]).at(-1)).toEqual(["error", "crashed in review: git exploded"]);
+  });
+});
+
+describe("the branch's push and sync", () => {
+  const branch = "feature/83-x";
+  const push = (error?: string): Event => ({ type: "branch.push", at: iso(1), runId: "r1", remote: "origin", branch, sha: "c1", ...(error !== undefined ? { error } : {}) });
+  const sync = (outcome: "fast-forwarded" | "level" | "missing" | "diverged"): Event => ({
+    type: "branch.sync",
+    at: iso(1),
+    runId: "r1",
+    remote: "origin",
+    branch,
+    outcome,
+    heads: { local: "aaaaaaa1111", ...(outcome === "missing" ? {} : { remote: "bbbbbbb2222" }) },
+  });
+
+  it("prints a push and a fast-forward at info, a level or missing remote branch at debug, a failed push and a diverged branch at warn", () => {
+    expect(render([push(), push("! [rejected] (fetch first)"), sync("fast-forwarded"), sync("level"), sync("missing"), sync("diverged")])).toEqual([
+      ["info", `pushed ${branch} to origin`],
+      ["warn", `could not push ${branch} to origin: ! [rejected] (fetch first)`],
+      ["info", `fast-forwarded ${branch} from origin`],
+      ["debug", `${branch} is level with origin or ahead; nothing to fast-forward`],
+      ["debug", `origin has no ${branch}; nothing to fast-forward`],
+      ["warn", `${branch} diverged from origin: local aaaaaaa, remote bbbbbbb`],
+    ]);
   });
 });
 

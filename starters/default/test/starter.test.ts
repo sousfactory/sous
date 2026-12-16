@@ -29,6 +29,7 @@ export const STARTER = [
   "steps/next-work",
   "steps/close-work",
   "steps/merge",
+  "steps/pull-request",
   "steps/sync-resolve",
   "steps/implement",
   "steps/review",

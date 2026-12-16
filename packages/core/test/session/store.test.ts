@@ -15,6 +15,7 @@ import {
   iterationOf,
   logTail,
   markBlocked,
+  recordBlockComment,
   markClosed,
   markWorkDone,
   resetIteration,
@@ -73,11 +74,11 @@ describe("store", () => {
     const path = join(dir, "runs", "12", "session.json");
     let session = setWork(fresh(), "14");
     session = recordVisit(session, "build", { ok: true, log: "", output: { filesTouched: ["a.kt"] }, commits: ["c1"], session: "s1" });
-    session = recordVisit(session, "review", { ok: false, log: "major: x", output: { verdict: "findings", findings: [] }, commits: [] });
+    session = recordVisit(session, "review", { ok: false, log: "major: x", output: { verdict: "findings", findings: [] }, commits: [], summary: "two findings" });
     session = markWorkDone(session, "14", ["c1"]);
     session = transition(session, "init", "next-work", new Date(Date.UTC(2026, 9, 2, 9)), true);
     session = bumpIteration(session, "next-work");
-    session = markBlocked(session);
+    session = recordBlockComment(markBlocked(session, "decision"), "decision", "Waiting in `next-work`.");
 
     await saveSession(path, session);
 
@@ -193,10 +194,12 @@ describe("update", () => {
     expect(resetIteration(s, "build").iterations).toEqual({ init: 0, build: 0 });
   });
 
-  it("markBlocked / clearBlocked: re-entry resets the current step's counter", () => {
+  it("markBlocked / clearBlocked: re-entry resets the current step's counter and drops the block's kind, a fix unless named", () => {
     const blocked = markBlocked(bumpIteration(setCurrent(fresh(), "build"), "build"));
-    expect(blocked).toMatchObject({ current: "build", blocked: true, iterations: { build: 1 } });
+    expect(blocked).toMatchObject({ current: "build", blocked: true, blockedKind: "fix", iterations: { build: 1 } });
     expect(clearBlocked(blocked)).toMatchObject({ current: "build", blocked: false, iterations: { build: 0 } });
+    expect(clearBlocked(markBlocked(blocked, "decision"))).not.toHaveProperty("blockedKind");
+    expect(() => parseSession({ ...blocked, blockedKind: "review" }, "f")).toThrow(/blockedKind must be equal to one of the allowed values/);
   });
 
   it("setWork opens the work's scope and registers it as open; the issue's own id is the full-branch scope", () => {

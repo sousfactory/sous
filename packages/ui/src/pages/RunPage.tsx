@@ -20,6 +20,7 @@ const OUTCOME_LABEL: Record<Outcome, string> = {
   running: "In progress",
   done: "Success",
   blocked: "Blocked",
+  waiting: "Waiting",
   crashed: "Crashed",
   stale: "Crashed (no end recorded)",
   interrupted: "Cancelled",
@@ -159,7 +160,7 @@ export const RunPage = ({ route, view, error }: { route: RunRoute; view: RunView
                   {s.sha !== undefined ? <span className="font-mono text-[12px] text-fg-muted"> · {shortSha(s.sha)}</span> : null}
                 </Cell>
                 <Cell label="Status">
-                  <span data-testid="run-status" style={{ color: s.status === "success" || s.status === "failure" ? STATUS_COLOR[s.status] : undefined, fontWeight: 600 }}>
+                  <span data-testid="run-status" style={{ color: s.status === "success" || s.status === "failure" || s.status === "attention" ? STATUS_COLOR[s.status] : undefined, fontWeight: 600 }}>
                     {OUTCOME_LABEL[s.outcome]}
                   </span>
                 </Cell>

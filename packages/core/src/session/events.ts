@@ -4,12 +4,20 @@
  * session. Kept beside timeline and status, which fold it, rather than under
  * `exec/`, which only emits it.
  */
-import type { AgentKind } from "../config/flow.js";
+import type { AgentKind, BlockKind } from "../config/flow.js";
 import type { Envelope, PrepareVerdict } from "../index.js";
 import type { SpecSource } from "./spec.js";
 
 export const RUN_OUTCOMES = ["done", "blocked", "crashed", "interrupted"] as const;
 export type RunOutcome = (typeof RUN_OUTCOMES)[number];
+
+/**
+ * What a re-entry's fast-forward found: the remote had no such branch, the
+ * branch was level with it or ahead, the worktree was behind and now is not,
+ * or both hold commits the other lacks and nothing was changed.
+ */
+export const SYNC_OUTCOMES = ["fast-forwarded", "level", "missing", "diverged"] as const;
+export type SyncOutcome = (typeof SYNC_OUTCOMES)[number];
 
 export const AGENT_OUTCOMES = ["ok", "invalid-output", "process-failed"] as const;
 export type AgentOutcome = (typeof AGENT_OUTCOMES)[number];
@@ -38,8 +46,26 @@ export type RunStartEvent = Base & {
   spec?: SpecSource;
 };
 
-/** `error` is set on a `crashed` outcome; absent in older logs. */
-export type RunEndEvent = Base & { type: "run.end"; runId: string; outcome: RunOutcome; error?: string };
+/**
+ * `error` is set on a `crashed` outcome; absent in older logs. `kind` is set
+ * on a `blocked` outcome: what the block asks of the human; absent in older
+ * logs, where every block was a `fix`.
+ */
+export type RunEndEvent = Base & { type: "run.end"; runId: string; outcome: RunOutcome; error?: string; kind?: BlockKind };
+
+/**
+ * A blocked run pushed its branch to the `remote` setting so a human can work
+ * on it elsewhere. `sha` is the head that was pushed; `error` is set when the
+ * push failed, and the run stays blocked all the same.
+ */
+export type BranchPushEvent = Base & { type: "branch.push"; runId: string; remote: string; branch: string; sha: string; error?: string };
+
+/**
+ * A run re-entering after `blocked` brought its branch up to the remote's
+ * before the first visit. `heads.local` is the worktree's head before the
+ * sync, `heads.remote` the remote's (absent when it has no such branch).
+ */
+export type BranchSyncEvent = Base & { type: "branch.sync"; runId: string; remote: string; branch: string; outcome: SyncOutcome; heads: { local: string; remote?: string } };
 
 /** A visit to a step begins; `scope` is the session's scope key at that moment. */
 export type SpanOpenEvent = Base & { type: "span.open"; runId: string; spanId: string; step: string; scope: string };
@@ -109,6 +135,8 @@ export type OutputEvent = Base & {
 export type Event =
   | RunStartEvent
   | RunEndEvent
+  | BranchPushEvent
+  | BranchSyncEvent
   | SpanOpenEvent
   | SpanCloseEvent
   | PrepareStartEvent
@@ -128,6 +156,8 @@ export type PendingEvent = DistributiveOmit<Event, "at">;
 const REQUIRED: Record<EventType, readonly string[]> = {
   "run.start": ["runId", "pid", "host", "sha", "flow"],
   "run.end": ["runId", "outcome"],
+  "branch.push": ["runId", "remote", "branch", "sha"],
+  "branch.sync": ["runId", "remote", "branch", "outcome", "heads"],
   "span.open": ["runId", "spanId", "step", "scope"],
   "span.close": ["spanId", "ok", "next"],
   "prepare.start": ["spanId"],
@@ -144,6 +174,7 @@ export const RETIRED_EVENT_TYPES: readonly string[] = ["skills"];
 
 const OUTCOMES: Partial<Record<EventType, readonly string[]>> = {
   "run.end": RUN_OUTCOMES,
+  "branch.sync": SYNC_OUTCOMES,
   "iteration.agent.end": AGENT_OUTCOMES,
 };
 

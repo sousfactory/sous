@@ -291,9 +291,166 @@ describe("runCommand", () => {
     expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
     expect(tracker.posted[0]?.body).toContain("Blocked in `work` after 3 iterations.");
     expect(tracker.posted[0]?.body).toContain("`sous run 7`");
-    expect((await savedEvents()).at(-1)).toMatchObject({ type: "run.end", outcome: "blocked" });
-    expect(await savedSession()).toMatchObject({ current: "work", blocked: true });
+    expect((await savedEvents()).at(-1)).toMatchObject({ type: "run.end", outcome: "blocked", kind: "fix" });
+    expect(await savedSession()).toMatchObject({ current: "work", blocked: true, blockedKind: "fix" });
     expect(await lockExists()).toBe(false);
+  });
+
+  describe("a decision block", () => {
+    const WAIT = "entry: start\nsteps:\n  - id: start\n    uses: echo\n    routes:\n      - to: wait\n  - id: wait\n    uses: echo\n    routes:\n      - to: blocked\n        when: \"true\"\n        kind: decision\n      - to: done\n";
+    beforeEach(async () => {
+      await writeFile(join(root, "flows", "wait.yaml"), WAIT);
+    });
+
+    it("exits 0 with the waiting line at info, ends the run blocked as a decision and comments what is awaited and how it resumes", async () => {
+      expect(await runCommand(["7", "--flow", "wait"], deps())).toBe(0);
+
+      expect(out).toContainEqual(expect.stringMatching(/^waiting in wait after \d+ s$/));
+      expect(out.at(-1)).toBe("#7 waiting in wait; see the issue comment");
+      expect(err).toEqual([]);
+      expect((await savedEvents()).at(-1)).toMatchObject({ type: "run.end", outcome: "blocked", kind: "decision" });
+      expect(await savedSession()).toMatchObject({ current: "wait", blocked: true, blockedKind: "decision" });
+      expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+      expect(tracker.posted).toEqual([
+        {
+          issue: "7",
+          body: ["Waiting in `wait`: echo", "", `Worktree kept at \`${worktree}\` on \`${BRANCH}\`.`, "`sous watch` re-checks it every 10 minutes; set `sous:ready` or run `sous run 7` to re-enter it now."].join("\n"),
+        },
+      ]);
+    });
+
+    it("posts no second comment when a re-entry blocks again with the same kind and text, and still sets the blocked label", async () => {
+      expect(await runCommand(["7", "--flow", "wait"], deps())).toBe(0);
+      expect(await runCommand(["7", "--flow", "wait"], deps({ newId: () => "r2" }))).toBe(0);
+
+      expect(tracker.posted).toHaveLength(1);
+      expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+      expect((await savedSession()).lastBlock).toEqual({ kind: "decision", comment: tracker.posted[0]?.body });
+    });
+
+    it("names the pushed branch and the configured interval, and says how to resume when the daemon does not re-check", async () => {
+      await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}remote: origin\nrecheckMinutes: 0\n`);
+      expect(await runCommand(["7", "--flow", "wait"], deps())).toBe(0);
+
+      expect(tracker.posted[0]?.body).toBe(["Waiting in `wait`: echo", "", `Branch pushed to \`origin/${BRANCH}\`.`, "Set `sous:ready` or run `sous run 7` to re-enter it now."].join("\n"));
+    });
+  });
+
+  describe("with a remote", () => {
+    const red = () => [answer("w1", false, "red"), answer("w2", false, "red"), answer("w3", false, "red")];
+    const remoteCalls = () => git.calls.filter((c) => /^(push|fastForward|remoteHead)\(/.test(c));
+    /** Blocks the run in `work`, pushing the branch, then forgets the calls so the re-entry's are the ones read. */
+    const blockFirst = async () => {
+      agent = red();
+      expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(1);
+      git.calls.length = 0;
+      tracker.posted.length = 0;
+      agent = [answer("w4")];
+    };
+    const segment = async (runId: string): Promise<Event[]> => (await savedEvents()).filter((e) => ("runId" in e && e.runId === runId) || ("spanId" in e && e.spanId.startsWith(`${runId}-`)));
+
+    beforeEach(async () => {
+      await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}remote: origin\n`);
+    });
+
+    it("pushes the branch once on the way into blocked, before the comment, which names the remote branch", async () => {
+      agent = red();
+      expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(1);
+
+      expect(remoteCalls()).toEqual([`push(${worktree}, ${BRANCH}, origin)`]);
+      expect(git.pushed).toEqual([{ remote: "origin", branch: BRANCH, sha: "sha0" }]);
+      expect(tracker.posted).toHaveLength(1);
+      expect(tracker.posted[0]?.body).toContain(`Branch pushed to \`origin/${BRANCH}\``);
+      const events = await savedEvents();
+      expect(events.filter((e) => e.type === "branch.push")).toEqual([{ type: "branch.push", at: expect.any(String), runId: "r1", remote: "origin", branch: BRANCH, sha: "sha0" }]);
+      expect(events.at(-1)).toMatchObject({ type: "run.end", outcome: "blocked" });
+      expect(out).toContain(`pushed ${BRANCH} to origin`);
+    });
+
+    it("pushes under lifecycle: steps too, where nothing is commented", async () => {
+      await writeFile(join(root, "sous.yaml"), `${await readFile(join(root, "sous.yaml"), "utf8")}lifecycle: steps\n`);
+      agent = red();
+      expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(1);
+      expect(remoteCalls()).toEqual([`push(${worktree}, ${BRANCH}, origin)`]);
+      expect(tracker.posted).toEqual([]);
+    });
+
+    it("keeps a run whose push failed blocked, with the push error in the comment and the event", async () => {
+      git.state.pushError = "! [rejected] fetch first";
+      agent = red();
+      expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(1);
+
+      expect(await savedSession()).toMatchObject({ current: "work", blocked: true });
+      expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+      expect(tracker.posted[0]?.body).toContain("Pushing the branch to `origin` failed");
+      expect(tracker.posted[0]?.body).toContain("! [rejected] fetch first");
+      expect(tracker.posted[0]?.body).not.toContain("Branch pushed to");
+      expect((await savedEvents()).find((e) => e.type === "branch.push")).toMatchObject({ remote: "origin", branch: BRANCH, error: "! [rejected] fetch first" });
+      expect(err).toContain(`could not push ${BRANCH} to origin: ! [rejected] fetch first`);
+    });
+
+    it("fast-forwards a re-entry from the remote before the first visit and goes on from there", async () => {
+      await blockFirst();
+      git.state.remoteHeads[BRANCH] = "remote1";
+      git.state.remoteAhead = true;
+
+      expect(await runCommand(["7", "--flow", "walk"], deps({ newId: () => "r2" }))).toBe(0);
+
+      expect(remoteCalls()).toEqual([`remoteHead(${worktree}, ${BRANCH}, origin)`, `fastForward(${worktree}, ${BRANCH}, origin)`]);
+      const events = await segment("r2");
+      expect(events.map((e) => e.type).slice(0, 3)).toEqual(["run.start", "branch.sync", "span.open"]);
+      expect(events[1]).toMatchObject({ remote: "origin", branch: BRANCH, outcome: "fast-forwarded", heads: { local: "sha0", remote: "remote1" } });
+      expect(out).toContain(`fast-forwarded ${BRANCH} from origin`);
+      expect((await savedSession()).current).toBe("done");
+    });
+
+    it.each([
+      ["level", { [BRANCH]: "sha0" }],
+      ["missing", {}],
+    ] as const)("changes nothing and goes on when the remote branch is %s", async (outcome, remoteHeads) => {
+      await blockFirst();
+      git.state.remoteHeads = { ...remoteHeads };
+
+      expect(await runCommand(["7", "--flow", "walk"], deps({ newId: () => "r2" }))).toBe(0);
+
+      expect((await segment("r2")).find((e) => e.type === "branch.sync")).toMatchObject({ outcome });
+      expect(remoteCalls()).toEqual(outcome === "missing" ? [`remoteHead(${worktree}, ${BRANCH}, origin)`] : [`remoteHead(${worktree}, ${BRANCH}, origin)`, `fastForward(${worktree}, ${BRANCH}, origin)`]);
+      expect((await savedSession()).current).toBe("done");
+    });
+
+    it("ends a re-entry whose branch diverged blocked, without a visit, naming both heads in the comment", async () => {
+      await blockFirst();
+      git.state.remoteHeads[BRANCH] = "remote1";
+      git.state.diverged = true;
+
+      expect(await runCommand(["7", "--flow", "walk"], deps({ newId: () => "r2" }))).toBe(1);
+
+      const events = await segment("r2");
+      expect(events.map((e) => e.type)).toEqual(["run.start", "branch.sync", "run.end"]);
+      expect(events[1]).toMatchObject({ outcome: "diverged", heads: { local: "sha0", remote: "remote1" } });
+      expect(events[2]).toMatchObject({ outcome: "blocked" });
+      expect(sandbox?.requests).toEqual([]);
+      expect(remoteCalls()).not.toContain(`push(${worktree}, ${BRANCH}, origin)`);
+      expect(await savedSession()).toMatchObject({ current: "work", blocked: true });
+      expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+      expect(tracker.posted).toHaveLength(1);
+      expect(tracker.posted[0]?.body).toContain(`\`${BRANCH}\` diverged from \`origin/${BRANCH}\``);
+      expect(tracker.posted[0]?.body).toContain("`sha0`");
+      expect(tracker.posted[0]?.body).toContain("`remote1`");
+      expect(err).toContain(`${BRANCH} diverged from origin: local sha0, remote remote1`);
+    });
+
+    it("neither pushes nor fetches on a first start or on the rerun of a crashed run", async () => {
+      expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(0);
+      expect(remoteCalls()).toEqual([]);
+
+      agent = [new Error("agent exploded")];
+      await expect(runCommand(["7", "--flow", "walk", "--restart"], deps())).rejects.toThrow("agent exploded");
+      agent = [answer("w2")];
+      expect(await runCommand(["7", "--flow", "walk"], deps({ newId: () => "r2" }))).toBe(0);
+      expect(remoteCalls()).toEqual([]);
+      expect((await savedEvents()).some((e) => e.type === "branch.push" || e.type === "branch.sync")).toBe(false);
+    });
   });
 
   it("resumes an existing session at its current step, resolving the work item for ctx, and refuses another flow", async () => {

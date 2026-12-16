@@ -66,6 +66,15 @@ describe("deriveRun: node status", () => {
     expect(view.summary).toMatchObject({ status: "failure", outcome: "blocked" });
   });
 
+  it("a run blocked as a decision is Waiting in the attention status; one blocked as a fix stays Blocked in the failure status", () => {
+    const log = (kind: "fix" | "decision") => new Log().start("r1", 0).visit("init", 0, 1, true, "merge").visit("merge", 1, 2, true, "blocked").end(2, "blocked", undefined, kind);
+    const waiting = derive(log("decision"), false, { session: session({ blocked: true, blockedKind: "decision", current: "merge" }) });
+    expect(waiting.summary).toMatchObject({ status: "attention", outcome: "waiting" });
+    const fix = derive(log("fix"), false, { session: session({ blocked: true, blockedKind: "fix", current: "merge" }) });
+    expect(fix.summary).toMatchObject({ status: "failure", outcome: "blocked" });
+    expect(derive(new Log(), false, { session: session({ blocked: true, blockedKind: "decision", current: "merge" }) }).summary).toMatchObject({ status: "attention", outcome: "waiting" });
+  });
+
   it("the latest visit decides the colour and visits are counted", () => {
     const log = new Log()
       .start("r1", 0)

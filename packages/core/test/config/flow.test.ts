@@ -17,7 +17,7 @@ describe("parseFlow", () => {
     const [sync, build, , fix] = p.steps;
     expect(sync?.with).toEqual({});
     expect(sync?.agent).toBeUndefined();
-    expect(sync?.routes).toEqual([{ to: "blocked", when: "result.output.conflict" }, { to: "build", else: true }]);
+    expect(sync?.routes).toEqual([{ to: "blocked", when: "result.output.conflict", kind: "fix" }, { to: "build", else: true }]);
     expect(build?.agent).toEqual({ kind: "claude", model: "claude-opus-5-5" });
     expect(build?.with).toEqual({ task: '${{ ctx.issue.title + "\\n\\n" + ctx.issue.body }}', verify: "./gradlew test" });
     expect(fix?.resume).toBe("${{ steps.fix?.session ?? steps.build.session }}");
@@ -67,6 +67,18 @@ describe("parseFlow", () => {
     expect(parseFlow(flow("{ kind: opencode, model: anthropic/claude-sonnet-4-5 }")).steps[0]?.agent).toEqual({ kind: "opencode", model: "anthropic/claude-sonnet-4-5" });
     expect(parseFlow(flow("{ kind: copilot, model: claude-sonnet-4.5 }")).steps[0]?.agent).toEqual({ kind: "copilot", model: "claude-sonnet-4.5" });
     expect(() => parseFlow(flow("{ kind: gemini, model: m }"))).toThrow(/agent\/kind must be equal to one of the allowed values: claude, codex, opencode, copilot/);
+  });
+
+  it("reads a route's kind: decision as written, fix where a route to blocked names none, none on another target", () => {
+    const review = parseFlow(good).steps[2];
+    expect(review?.routes).toEqual([{ to: "merge", when: "res.ok" }, { to: "blocked", when: "steps.review.visits >= 3", kind: "decision" }, { to: "fix", else: true }]);
+  });
+
+  it("rejects a kind other than fix or decision", () => {
+    const dir = mkdtempSync(join(tmpdir(), "sous-route-kind-"));
+    const file = join(dir, "p.yaml");
+    writeFileSync(file, "entry: a\nsteps:\n  - { id: a, uses: x, routes: [{ to: blocked, kind: review }] }\n");
+    expect(() => parseFlow(file)).toThrow(/routes\/0\/kind must be equal to one of the allowed values: fix, decision/);
   });
 
   it("rejects non-string with values and an else other than true", () => {

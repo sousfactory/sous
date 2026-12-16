@@ -7,7 +7,7 @@ import { existsSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { compileCondition, compileTemplate, placeholderMismatch, preparedName } from "../expr/compile.js";
 import { isAgentic, loadStep, type Step } from "./step.js";
-import { DONE, parseFlow, resolveUses, STEP_NAME, TERMINALS, type LoadOptions, type FlowEntry, type FlowFile, type Route } from "./flow.js";
+import { BLOCKED, DONE, parseFlow, resolveUses, STEP_NAME, TERMINALS, type LoadOptions, type FlowEntry, type FlowFile, type Route } from "./flow.js";
 import { DEFAULT_SETTINGS, loadSettings, projectDirs, SETTINGS_FILE, type Settings } from "./settings.js";
 import { messageOf, schemaProblem } from "./schema.js";
 import { inputEnvName } from "../exec/shell.js";
@@ -50,6 +50,7 @@ const checkRoutes = (entry: FlowEntry, ids: ReadonlySet<string>, fail: Collect):
   const last = entry.routes.length - 1;
   entry.routes.forEach((route, i) => {
     if (!ids.has(route.to) && !TERMINALS.includes(route.to)) fail("route-target", `route to "${route.to}" names no step id, done or blocked`, entry.id);
+    if (route.kind !== undefined && route.to !== BLOCKED) fail("route-shape", `route to "${route.to}" has a kind; only a route to blocked takes one`, entry.id);
     if (route.when !== undefined && route.else === true) fail("route-shape", `route to "${route.to}" has both when and else`, entry.id);
     if (isUnconditional(route) && i !== last) fail("routes-coverage", `unconditional route to "${route.to}" must be the last route`, entry.id);
     if (route.when !== undefined) compileOrFail(route.when, `routes[${i}].when`, entry.id, fail);

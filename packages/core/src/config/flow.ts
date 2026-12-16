@@ -14,7 +14,15 @@ export const TERMINALS: readonly string[] = [DONE, BLOCKED];
 export type AgentKind = "claude" | "codex" | "opencode" | "copilot";
 export type Agent = { kind: AgentKind; model: string };
 
-export type Route = { to: string; when?: string; else?: true };
+/**
+ * What a route to `blocked` asks of the human: `fix` something that went
+ * wrong (the default), or take a `decision` elsewhere on work the run did.
+ */
+export const BLOCK_KINDS = ["fix", "decision"] as const;
+export type BlockKind = (typeof BLOCK_KINDS)[number];
+
+/** `kind` is only for a route to `blocked`; the loader sets it to `fix` there when the flow leaves it out. */
+export type Route = { to: string; when?: string; else?: true; kind?: BlockKind };
 
 /** One entry of the flow's `steps:` as written in the YAML. */
 export type FlowEntry = {
@@ -81,7 +89,7 @@ const check = checker<FlowDoc>({
               type: "object",
               required: ["to"],
               additionalProperties: false,
-              properties: { to: { type: "string", minLength: 1 }, when: { type: "string" }, else: { const: true } },
+              properties: { to: { type: "string", minLength: 1 }, when: { type: "string" }, else: { const: true }, kind: { enum: [...BLOCK_KINDS] } },
             },
           },
           maxIterations: { type: "integer", minimum: 1 },
@@ -92,6 +100,9 @@ const check = checker<FlowDoc>({
     },
   },
 });
+
+/** A route to `blocked` without a `kind` is a `fix`; any other route is left as written, so `validate` can refuse a `kind` there. */
+const withKind = (route: Route): Route => (route.to === BLOCKED && route.kind === undefined ? { ...route, kind: "fix" } : route);
 
 export const flowName = (file: string): string => basename(file, extname(file));
 
@@ -104,7 +115,7 @@ export const parseFlow = (file: string): FlowFile => {
     entry: doc.entry,
     ...(doc.allowedLabels !== undefined ? { allowedLabels: doc.allowedLabels } : {}),
     ...(doc.lifecycle !== undefined ? { lifecycle: doc.lifecycle } : {}),
-    steps: doc.steps.map((s) => ({ ...s, with: s.with ?? {} })),
+    steps: doc.steps.map((s) => ({ ...s, with: s.with ?? {}, routes: s.routes.map(withKind) })),
   };
 };
 

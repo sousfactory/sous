@@ -5,6 +5,60 @@ One section per version, newest first; the release workflow publishes the
 section of the tagged version as the GitHub Release. Versions before 0.4.0
 are described in their annotated tag messages (`git tag -n99 v0.3.0`).
 
+## Unreleased
+
+### Added
+
+- **A blocked run's branch leaves the machine.** With `remote: origin` in
+  `sous.yaml`, a run pushes its branch to that remote on the way into
+  `blocked`, under either lifecycle, and the blocked comment names
+  `origin/<branch>` (or carries git's error when the push failed; the run
+  stays blocked either way). The next run of the issue fetches the branch
+  and fast-forwards the worktree before the first step, so a spec amended,
+  a test fixed or a commit pushed from another machine is what the run
+  continues on. A branch whose remote copy diverged is left alone: the run
+  blocks again without a step, its comment naming both heads. A first start
+  and the rerun of a crashed run neither push nor fetch; without `remote`
+  nothing changes. Steps read the setting as `ctx.remote`; the push and the
+  fast-forward are the run events `branch.push` and `branch.sync`, printed
+  as `pushed <branch> to <remote>` and `fast-forwarded <branch> from
+  <remote>`. The git port gains `remoteHead`, and its `fastForward` treats a
+  branch the remote does not hold as nothing to do.
+- **A block has a kind: fix or decision.** A flow route `to: blocked` may
+  say `kind: decision` for a run that did its work and waits for a verdict
+  taken elsewhere; `kind: fix`, the default and what an exhausted step
+  always is, is today's blocked. A decision block keeps `<labels>:blocked`,
+  the worktree and the re-entry, but reads as waiting: `waiting in <step>
+  after <duration>` at info, exit code 0, a `waiting` row in `sous status`
+  outside the issues needing attention, "Waiting" in amber in the run
+  viewer, and the comment ``Waiting in `<step>`: <the step's last
+  summary>`` with the branch and how the run resumes. A block that would
+  post the same comment for the same kind as the run's last one posts
+  none. The `run.end` event carries the kind, the session `blockedKind`
+  and `lastBlock`, and each step record the `summary` of its last
+  envelope. `sous watch` re-checks this machine's decision blocks every
+  `recheckMinutes` (a new setting, default 10, `0` off) by setting
+  `<labels>:ready`. `validate` refuses `kind` on a route to anything but
+  `blocked`.
+- **The `feature` flow ends in a pull request.** The default starter gains
+  the module step `pull-request`, and `feature` routes `sync` to it where
+  it routed to `merge`; `task` keeps the local squash. The first visit
+  pushes the branch to `remote:` (required: the step fails naming the
+  setting without it), opens a squash PR through `gh` with the merge
+  message as title and the merge comment's sub-issues and minor findings
+  as body (`For #N.`, no closing keyword), turns on squash auto-merge when
+  the repository allows it, comments the URL on the issue and blocks as a
+  decision, "awaiting review: <url>". Each re-entry reads the PR: merged
+  ends the run `done` after fast-forwarding the local base, removing the
+  worktree and branch and setting `sous:merged`; a changes-requested
+  review against the current head goes to `fix-review-full` with the
+  review and its `path:line` comments as input; a conflict with the base
+  goes to `sync` after the step fast-forwards the local base from the remote; a PR merged without commits made locally since blocks as a fix and cleans nothing up; an approval without auto-merge is squash-merged by the
+  step; closed without merge blocks as a fix; new commits are pushed to
+  the same PR. It never force-pushes, rebases or deletes the remote
+  branch. A project on the starter's `feature` flow sets `remote:` and
+  authenticates `gh`, or routes `sync` back to `merge`.
+
 ## 0.11.0
 
 ### Added

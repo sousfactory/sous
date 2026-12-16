@@ -43,6 +43,7 @@ describe("validateFlowFile", () => {
     ["gate", ["gate"], /gate is not supported yet/],
     ["duplicate-id", ["duplicate-id"], /id "merge" is used more than once/],
     ["route-shape", ["route-shape", "routes-coverage"], /route to "done" has both when and else/],
+    ["route-kind", ["route-shape"], /route to "done" has a kind; only a route to blocked takes one/],
     ["not-yaml", ["flow"], /invalid YAML/],
     ["bad-shape", ["flow"], /must have required property 'uses'/],
   ])("%s fails rule(s) %j", (name, rules, message) => {

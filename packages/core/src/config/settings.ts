@@ -11,6 +11,12 @@ import { checker, readYaml } from "./schema.js";
 
 export type Settings = {
   baseBranch: string;
+  /**
+   * The remote a blocked run pushes its branch to and a re-entry fast-forwards
+   * it from, so a human can work on the branch elsewhere; `ctx.remote` for the
+   * steps. Unset, the branch never leaves the machine.
+   */
+  remote?: string;
   branch: string;
   /** `<specsDir>/<issue>-<slug>/spec.md`; the only folder outside the project root by default. */
   specsDir: string;
@@ -24,6 +30,12 @@ export type Settings = {
   /** `core`: the run claims, blocks and closes its issue; `steps`: the core only reads the tracker and steps write what they need. A flow may override it. */
   lifecycle: "core" | "steps";
   idleTimeoutSeconds: number;
+  /**
+   * How often, in minutes, `sous watch` sets `<labels>:ready` on the issues
+   * whose run on this machine is blocked as a decision, so the ready path
+   * re-enters them and the step reads what changed; 0 turns it off.
+   */
+  recheckMinutes: number;
   /** The port `sous ui` listens on at 127.0.0.1; `--port` wins for one start. */
   uiPort: number;
   /**
@@ -95,6 +107,7 @@ export const DEFAULT_SETTINGS: Settings = {
   runsDir: "runs",
   lifecycle: "core",
   idleTimeoutSeconds: 1800,
+  recheckMinutes: 10,
   uiPort: 4680,
 };
 
@@ -105,6 +118,7 @@ const check = checker<Partial<Settings>>({
   additionalProperties: false,
   properties: {
     baseBranch: { type: "string", minLength: 1 },
+    remote: { type: "string", minLength: 1 },
     branch: { type: "string", minLength: 1 },
     specsDir: { type: "string", minLength: 1 },
     flowsDir: { type: "string", minLength: 1 },
@@ -115,6 +129,7 @@ const check = checker<Partial<Settings>>({
     runsDir: { type: "string", minLength: 1 },
     lifecycle: { enum: ["core", "steps"] },
     idleTimeoutSeconds: { type: "integer", minimum: 1 },
+    recheckMinutes: { type: "integer", minimum: 0 },
     uiPort: { type: "integer", minimum: 1, maximum: 65535 },
     tracker: { type: "object" },
     name: { type: "string", minLength: 1 },

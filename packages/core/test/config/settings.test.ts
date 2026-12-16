@@ -24,8 +24,24 @@ describe("parseSettings", () => {
       runsDir: "runs",
       lifecycle: "core",
       idleTimeoutSeconds: 1800,
+      recheckMinutes: 10,
       uiPort: 4680,
     });
+  });
+
+  it("takes recheckMinutes, 0 turning the daemon's re-check of decision blocks off", () => {
+    expect(parseSettings({}).recheckMinutes).toBe(10);
+    expect(parseSettings({ recheckMinutes: 0 }).recheckMinutes).toBe(0);
+    expect(parseSettings({ recheckMinutes: 30 })).toEqual({ ...DEFAULT_SETTINGS, recheckMinutes: 30 });
+  });
+
+  it("has no remote unless one is named, and refuses a remote that is not a non-empty string", () => {
+    expect(parseSettings({}).remote).toBeUndefined();
+    expect(parseSettings({}, "sous.yaml")).not.toHaveProperty("remote");
+    expect(parseSettings({ remote: "origin" }).remote).toBe("origin");
+    expect(() => parseSettings({ remote: 3 }, "sous.yaml")).toThrow(/sous.yaml.*remote/);
+    expect(() => parseSettings({ remote: true }, "sous.yaml")).toThrow(/remote/);
+    expect(() => parseSettings({ remote: "" }, "sous.yaml")).toThrow(/remote/);
   });
 
   it("takes the tracker block: type, location, shared and labels", () => {
@@ -113,6 +129,9 @@ describe("parseSettings", () => {
     [{ uiPort: 65536 }, "/uiPort must be <= 65535"],
     [{ idleTimeoutSeconds: "soon" }, "/idleTimeoutSeconds must be integer"],
     [{ idleTimeoutSeconds: 0 }, "/idleTimeoutSeconds must be >= 1"],
+    [{ recheckMinutes: -1 }, "/recheckMinutes must be >= 0"],
+    [{ recheckMinutes: 2.5 }, "/recheckMinutes must be integer"],
+    [{ recheckMinutes: "often" }, "/recheckMinutes must be integer"],
     [{ unknownKey: 1 }, "must NOT have additional properties (unknownKey)"],
     [{ baseBranch: 3 }, "/baseBranch must be string"],
     [[], "/ must be object"],

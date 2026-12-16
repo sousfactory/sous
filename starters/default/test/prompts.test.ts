@@ -18,12 +18,12 @@ const repoRoot = dirname(root);
 /** Every step folder the flows use, once each. */
 const stepDirs = (flows: readonly string[]): string[] => [...new Set(flows.flatMap((name) => loadFlow(join(root, "flows", `${name}.yaml`), { stepsDir: join(root, "steps") }).steps.map((e) => e.step.dir)))].sort();
 
-const LIFECYCLE_STEPS = ["close-work", "init", "merge", "next-work", "sync-resolve"];
+const LIFECYCLE_STEPS = ["close-work", "init", "merge", "next-work", "pull-request", "sync-resolve"];
 // verify is not a flow step: its eval judges implement, fix and sync-resolve.
 const WORK_STEPS = ["check-issue", "fix", "implement", "plan", "review"];
 
 describe("step prompts", () => {
-  it("the delivery flows use the five lifecycle steps and the five work steps; bench uses the three sample steps", () => {
+  it("the delivery flows use the six lifecycle steps and the five work steps; bench uses the three sample steps", () => {
     expect(stepDirs(["feature", "task"]).map((d) => d.replace(`${root}/`, ""))).toEqual([...LIFECYCLE_STEPS, ...WORK_STEPS].sort().map((n) => `steps/${n}`));
     expect(stepDirs(["bench"]).map((d) => d.replace(`${root}/`, ""))).toEqual(["steps/hello-world", "steps/remember", "steps/tell-a-joke"]);
   });

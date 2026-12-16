@@ -5,6 +5,8 @@
  * lowest-numbered one that qualifies as `sous run <issue> --flow <flow>`
  * of the daemon's own engine with `SOUS_ROOT` at the repository's `.sous/`,
  * the flow resolved as `sous run <issue>` resolves it, one run at a time.
+ * Every `recheckMinutes` it also sets `<prefix>:ready` on the issues whose run
+ * on this machine waits on a decision, so that path re-enters them.
  *
  * The daemon shows each run's progress as `sous run` would at the same
  * level: it follows the child's event file and renders each event with the
@@ -17,7 +19,7 @@
  */
 import { spawn as spawnProcess } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
-import { open, readFile, rm } from "node:fs/promises";
+import { open, readdir, readFile, rm } from "node:fs/promises";
 import { join, relative } from "node:path";
 import type { Exec } from "../adapters/exec.js";
 import { isRetiredEvent } from "../adapters/eventlog.js";
@@ -31,7 +33,8 @@ import { listFlows } from "../config/validate.js";
 import { chooseLevel, type Logger, type LogLevel } from "../ports/logger.js";
 import { byId, stateLabels, type Issue } from "../ports/tracker.js";
 import { isEvent, type Event } from "../session/events.js";
-import { eventsFile } from "../session/paths.js";
+import { eventsFile, sessionFile } from "../session/paths.js";
+import { loadSession } from "../session/store.js";
 import { createRenderer } from "../session/render.js";
 import { routeIssue, type Route } from "../config/repos.js";
 import { lookupOf, type Lookup, type LookupEntry } from "../lookup.js";
@@ -134,6 +137,8 @@ export type WatchDeps = {
   followMs?: number;
   pid?: number;
   isAlive?: (pid: number) => boolean;
+  /** The time the re-check of decision blocks is paced by, in milliseconds; injectable for tests. */
+  now?: () => number;
   /** Waits between passes; the signal ends the wait early. */
   sleep?: (ms: number, signal: AbortSignal) => Promise<void>;
   /** Installs `handler` for SIGINT/SIGTERM and returns the uninstaller; injectable so tests do not exit. */
@@ -215,6 +220,8 @@ type RepoWatcher = {
   listed(): Promise<Issue[]>;
   /** Judges the issues routed here and starts the first that qualifies, unless a run is in progress. */
   serve(issues: readonly Issue[]): Promise<void>;
+  /** Once per `recheckMinutes`: hands this machine's decision blocks back to the ready path. */
+  recheck(): Promise<void>;
   idle(): Promise<void>;
   interrupt(signal: StopSignal): Promise<void>;
 };
@@ -352,9 +359,38 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
     while (current !== undefined) await current.ended;
   };
 
+  /** When the last re-check of decision blocks ran; undefined until the first pass. */
+  let lastRecheck: number | undefined;
+
+  /**
+   * Sets `<labels>:ready` on each issue whose run on this machine is blocked
+   * as a decision, unlocked, open and still `<labels>:blocked`, as `sous
+   * issue ready` would: the ready path then re-enters it and its step reads
+   * what changed elsewhere. A fix block and a run recorded elsewhere are left
+   * alone; `recheckMinutes: 0` turns it off.
+   */
+  const recheck = async (): Promise<void> => {
+    const minutes = settings.recheckMinutes;
+    if (minutes === 0) return;
+    const now = (deps.now ?? Date.now)();
+    if (lastRecheck !== undefined && now - lastRecheck < minutes * 60_000) return;
+    lastRecheck = now;
+    const names = await readdir(dirs.runs).catch(() => [] as string[]);
+    for (const entry of names) {
+      const session = await loadSession(sessionFile(dirs.runs, entry)).catch(() => undefined);
+      if (session === undefined || !session.blocked || session.blockedKind !== "decision") continue;
+      if ((await lockStatus(session.issue)).kind === "held") continue;
+      const issue = await tracker.getIssue(session.issue);
+      if (issue.state !== "open" || !issue.labels.includes(blocked) || issue.labels.includes(ready) || issue.labels.includes(running)) continue;
+      await tracker.setStateLabel(issue.id, ready);
+      log.info(`${name(issue)}: waiting on a decision; set ${ready} to re-check it`);
+    }
+  };
+
   return {
     repo,
     ready,
+    recheck,
     async listed() {
       const found = [...(await tracker.list({ labels: [ready] })), ...(await tracker.list({ labels: [running] }))];
       return [...new Map(found.map((i) => [i.id, i])).values()].sort(byId);
@@ -413,6 +449,15 @@ export const createWatcher = (deps: WatchDeps): Watcher => {
   const pass = async (): Promise<void> => {
     for (const { name, reason } of deps.unrunnable ?? []) report(`unrunnable|${name}`, `${name} skipped: ${reason}`);
     const failures: string[] = [];
+    // Before the listing, so a decision block handed back now is judged in this very pass.
+    for (const watcher of watchers) {
+      if (stopped) break;
+      try {
+        await watcher.recheck();
+      } catch (error) {
+        failures.push(`${prefix(watcher.repo)}${messageOf(error)}`);
+      }
+    }
     const listings = new Map<string, Issue[]>();
     for (const watcher of watchers) {
       try {

@@ -39,6 +39,13 @@ export const createGit = (exec: Exec = defaultExec, { log = silentLogger }: GitO
     throw new ExecError("git merge-base", result);
   };
 
+  const remoteHead = async (cwd: string, branch: string, remote: string): Promise<string | undefined> => {
+    const out = await run(cwd, ["ls-remote", remote, `refs/heads/${branch}`]);
+    return lines(out)
+      .map((line) => line.split("\t"))
+      .find(([, ref]) => ref === `refs/heads/${branch}`)?.[0];
+  };
+
   const commit = async (cwd: string, message: string) => {
     if (await succeeds(cwd, ["diff", "--cached", "--quiet"])) return undefined;
     await run(cwd, ["commit", "-m", message]);
@@ -93,12 +100,18 @@ export const createGit = (exec: Exec = defaultExec, { log = silentLogger }: GitO
       const checkedOut = await run(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]);
       if (checkedOut !== branch) throw new Error(`refusing to fast-forward ${branch}: ${cwd} has ${checkedOut} checked out`);
       const tracking = `refs/remotes/${remote}/${branch}`;
-      await run(cwd, ["fetch", "--quiet", remote, `refs/heads/${branch}:${tracking}`]);
+      const fetched = await git(cwd, ["fetch", "--quiet", remote, `refs/heads/${branch}:${tracking}`]);
+      if (fetched.code !== 0) {
+        // A branch the remote does not hold is nothing to bring in; any other failure is the fetch's.
+        if ((await remoteHead(cwd, branch, remote).catch(() => "")) === undefined) return true;
+        must(fetched, "git fetch");
+      }
       if (await isAncestor(cwd, tracking, "HEAD")) return true;
       if (!(await isAncestor(cwd, "HEAD", tracking))) return false;
       await run(cwd, ["merge", "--ff-only", "--quiet", tracking]);
       return true;
     },
+    remoteHead,
     async push(cwd, branch, remote) {
       await run(cwd, ["push", "--quiet", remote, `refs/heads/${branch}:refs/heads/${branch}`]);
     },

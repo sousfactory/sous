@@ -40,6 +40,8 @@ export type MergeSummary = {
   baseBranch: string;
   /** The remote the base branch was pushed to; absent when the step does not push. */
   pushedTo?: string;
+  /** The pull request that landed it; absent for a local squash. */
+  pullRequest?: string;
   sha: string;
   message: string;
   /** The run target's id; its own progress entry is the run itself and is not listed. */
@@ -48,13 +50,30 @@ export type MergeSummary = {
   minors: readonly Finding[];
 };
 
-export const mergeComment = ({ baseBranch, pushedTo, sha, message, issue, workProgress, minors }: MergeSummary): string => {
+/** The sub-issue and minor-finding paragraphs a merge comment and a pull request body share; the run target's own progress entry is the run itself and is not listed. */
+export const mergeDetails = ({ issue, workProgress, minors }: Pick<MergeSummary, "issue" | "workProgress" | "minors">): string[] => {
   const entries = Object.entries(workProgress).filter(([id]) => id !== issue);
   return [
-    `Merged into \`${baseBranch}\` as ${sha.slice(0, 7)}${pushedTo !== undefined ? ` and pushed to \`${pushedTo}\`` : ""}: \`${message}\``,
     ...(entries.length > 0 ? ["", "Sub-issues:", ...entries.map(([id, r]) => `- ${id}: ${r.state}, ${r.commits.length} commit${r.commits.length === 1 ? "" : "s"}`)] : []),
     ...(minors.length > 0 ? ["", "Minor review findings (logged, not fixed):", ...minors.map((f) => `- ${formatFinding(f)}`)] : []),
-  ].join("\n");
+  ];
+};
+
+export const mergeComment = ({ baseBranch, pushedTo, pullRequest, sha, message, ...details }: MergeSummary): string =>
+  [`Merged ${pullRequest !== undefined ? `${pullRequest} ` : ""}into \`${baseBranch}\` as ${sha.slice(0, 7)}${pushedTo !== undefined ? ` and pushed to \`${pushedTo}\`` : ""}: \`${message}\``, ...mergeDetails(details)].join("\n");
+
+/**
+ * The checks before anything lands on the shared checkout: it must have the
+ * base branch checked out, hold no uncommitted changes and, with a remote,
+ * fast-forward from it. Run under `ctx.repoLock`; `step` names the refusal.
+ */
+export const refuseUnlandable = async ({ git, repoRoot }: Pick<Ctx, "git" | "repoRoot">, baseBranch: string, remote: string | undefined, step: string): Promise<void> => {
+  const checkedOut = await git.currentBranch(repoRoot);
+  if (checkedOut !== baseBranch) throw new SousError(`${step}: refusing to merge: ${repoRoot} has ${checkedOut} checked out, not ${baseBranch}`);
+  if (await git.isDirty(repoRoot)) throw new SousError(`${step}: refusing to merge: the ${baseBranch} checkout at ${repoRoot} has uncommitted changes`);
+  if (remote !== undefined && !(await git.fastForward(repoRoot, baseBranch, remote))) {
+    throw new SousError(`${step}: refusing to merge: ${baseBranch} has diverged from ${remote}/${baseBranch}; reconcile them in ${repoRoot} and run again`);
+  }
 };
 
 /** The comment for a squash that landed on the local base but did not reach the remote. */
@@ -78,12 +97,7 @@ export default (async (ctx, inputs) => {
   const remote = inputs["push"] === undefined ? undefined : requireString(inputs, "push", "merge");
 
   const landed = await ctx.repoLock(async (): Promise<Landed | undefined> => {
-    const checkedOut = await git.currentBranch(repoRoot);
-    if (checkedOut !== baseBranch) throw new SousError(`merge: refusing to merge: ${repoRoot} has ${checkedOut} checked out, not ${baseBranch}`);
-    if (await git.isDirty(repoRoot)) throw new SousError(`merge: refusing to merge: the ${baseBranch} checkout at ${repoRoot} has uncommitted changes`);
-    if (remote !== undefined && !(await git.fastForward(repoRoot, baseBranch, remote))) {
-      throw new SousError(`merge: refusing to merge: ${baseBranch} has diverged from ${remote}/${baseBranch}; reconcile them in ${repoRoot} and run again`);
-    }
+    await refuseUnlandable(ctx, baseBranch, remote, "merge");
 
     const alreadyMerged = !(await git.branchExists(repoRoot, branch)) || (await git.treeSha(repoRoot, branch)) === (await git.treeSha(repoRoot, baseBranch));
     if (inputs["resync"] === true && !alreadyMerged && !(await git.isAncestor(repoRoot, baseBranch, branch))) return undefined;

@@ -80,8 +80,8 @@ export class Log {
     return this;
   }
 
-  end(minute: number, outcome: "done" | "blocked" | "crashed" | "interrupted", error?: string): this {
-    this.events.push({ type: "run.end", at: at(minute), runId: this.runId, outcome, ...(error !== undefined ? { error } : {}) });
+  end(minute: number, outcome: "done" | "blocked" | "crashed" | "interrupted", error?: string, kind?: "fix" | "decision"): this {
+    this.events.push({ type: "run.end", at: at(minute), runId: this.runId, outcome, ...(error !== undefined ? { error } : {}), ...(kind !== undefined ? { kind } : {}) });
     return this;
   }
 

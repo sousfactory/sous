@@ -10,6 +10,7 @@
  */
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
+import { BLOCK_KINDS } from "../config/flow.js";
 import { checker } from "../config/schema.js";
 import { SCHEMA_VERSION, type Session } from "../exec/scope.js";
 
@@ -23,6 +24,7 @@ const stepRecord = {
     log: { type: "string" },
     output: {},
     commits: { type: "array", items: { type: "string" } },
+    summary: { type: "string" },
     session: { type: "string" },
     costUsd: { type: "number", minimum: 0 },
     costUnknown: { type: "integer", minimum: 0 },
@@ -70,6 +72,13 @@ export const SESSION_SCHEMA = {
     },
     iterations: { type: "object", additionalProperties: { type: "integer", minimum: 0 } },
     blocked: { type: "boolean" },
+    blockedKind: { enum: [...BLOCK_KINDS] },
+    lastBlock: {
+      type: "object",
+      required: ["kind", "comment"],
+      additionalProperties: false,
+      properties: { kind: { enum: [...BLOCK_KINDS] }, comment: { type: "string" } },
+    },
     closed: { type: "boolean" },
     engine: { type: "string" },
   },

@@ -28,6 +28,7 @@ steps:
         when: res.ok
       - to: blocked
         when: steps.review.visits >= 3
+        kind: decision
       - to: fix
         else: true
 

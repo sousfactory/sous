@@ -150,6 +150,8 @@ export type IssueStatus = {
   visits: number;
   iteration: number;
   blocked: boolean;
+  /** What a block asks of the human, `fix` or `decision`; null when the run is not blocked. */
+  blockedKind: "fix" | "decision" | null;
   transitions: number;
   spec: string | null;
   run: string;
@@ -176,6 +178,7 @@ export const statusOf = (session: Session, timeline: Timeline, paths: StatusPath
     visits: steps[current]?.visits ?? 0,
     iteration: iterationOf(session, current),
     blocked: session.blocked,
+    blockedKind: session.blocked ? (session.blockedKind ?? "fix") : null,
     transitions: session.history.length,
     spec: session.specDir === "" ? null : session.specDir,
     run: paths.runDir,
@@ -199,7 +202,7 @@ export const renderStatus = (session: Session, timeline: Timeline, paths: Status
     ["work", status.work],
     ["visits", String(status.visits)],
     ["iteration", String(status.iteration)],
-    ["blocked", status.blocked ? "yes" : "no"],
+    ["blocked", status.blocked ? (status.blockedKind === "decision" ? "yes, waiting on a decision" : "yes") : "no"],
     ["transitions", String(status.transitions)],
     ["spec", status.spec ?? "-"],
     ["run", status.run],
@@ -226,8 +229,12 @@ export const renderStatus = (session: Session, timeline: Timeline, paths: Status
   return lines.join("\n");
 };
 
-/** The states of the overview's rows, in the order the table lists them. */
-export const ROW_STATES = ["running", "blocked", "crashed", "interrupted", "ready"] as const;
+/**
+ * The states of the overview's rows, in the order the table lists them.
+ * `waiting` is a run blocked as a decision: listed apart, outside the rows
+ * that need attention.
+ */
+export const ROW_STATES = ["running", "blocked", "crashed", "interrupted", "ready", "waiting"] as const;
 
 export type RowState = (typeof ROW_STATES)[number];
 
@@ -304,9 +311,9 @@ const stateOf = (session: Session, timeline: Timeline, livePid: number | undefin
     return { state: "running", since: open?.startedAt ?? own.startedAt };
   }
   if (session.current === "done") return { state: "done", since: null };
-  if (last === undefined) return { state: session.blocked ? "blocked" : "crashed", since: null };
+  if (last === undefined) return { state: session.blocked ? (session.blockedKind === "decision" ? "waiting" : "blocked") : "crashed", since: null };
   const outcome = last.outcome ?? "crashed";
-  return { state: outcome, since: segmentEnd(last, timeline.spans) };
+  return { state: outcome === "blocked" && last.kind === "decision" ? "waiting" : outcome, since: segmentEnd(last, timeline.spans) };
 };
 
 const sessionsOf = async (runsRoot: string): Promise<{ session: Session; timeline: Timeline }[]> => {
@@ -503,12 +510,15 @@ export const renderOverview = (overview: Overview, now: number): string => {
   ]);
   const order = (row: (typeof rows)[number]): number => ROW_STATES.indexOf(row.state);
   rows.sort((a, b) => order(a) - order(b) || entries.findIndex((e) => e.name === a.entry) - entries.findIndex((e) => e.name === b.entry) || byIssue(a, b));
+  // A run waiting on a decision did its work: it is listed below the rows that need attention, not among them.
+  const header = [...(home ? ["entry"] : []), "issue", "title", "state", "step", "since"];
+  const tableOf = (listed: typeof rows): string[] => table([header, ...listed.map((r) => [...(home ? [r.entry] : []), r.issue, r.title, r.state, r.step, r.since])]);
+  const attention = rows.filter((r) => r.state !== "waiting");
+  const waiting = rows.filter((r) => r.state === "waiting");
   lines.push("");
-  if (rows.length === 0) lines.push("no issue needs attention");
-  else {
-    const header = [...(home ? ["entry"] : []), "issue", "title", "state", "step", "since"];
-    lines.push(...table([header, ...rows.map((r) => [...(home ? [r.entry] : []), r.issue, r.title, r.state, r.step, r.since])]));
-  }
+  if (attention.length === 0) lines.push("no issue needs attention");
+  else lines.push(...tableOf(attention));
+  if (waiting.length > 0) lines.push("", "waiting on a decision", ...tableOf(waiting));
   const done = entries.reduce((n, e) => n + e.done, 0);
   if (done > 0) lines.push(`${done} done, see sous ui`);
   lines.push(...new Set(entries.flatMap((e) => (e.note === null ? [] : [e.note]))));

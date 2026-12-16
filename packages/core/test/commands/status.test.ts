@@ -346,6 +346,7 @@ describe("statusCommand", () => {
         visits: 1,
         iteration: 2,
         blocked: false,
+        blockedKind: null,
         transitions: 2,
         spec: "specs/12-some-slug",
         run: runDir(runs, "12"),
@@ -483,6 +484,35 @@ describe("sous status: the overview", () => {
         "2 done, see sous ui",
       ].join("\n"),
     );
+  });
+
+  it("lists a run blocked as a decision as waiting, apart from the rows needing attention, also in --json; a fix block stays blocked", async () => {
+    const root = await repository("web");
+    await run(root, "2", "review", [start("r1", iso(0)), { type: "run.end", at: iso(20), runId: "r1", outcome: "blocked", kind: "fix" }], true);
+    await run(root, "7", "pull-request", [start("r1", iso(0)), { type: "run.end", at: iso(30), runId: "r1", outcome: "blocked", kind: "decision" }], true);
+    trackers.set("web", fakeTracker({ issues: [issue({ id: "2", title: "Blocked one" }), issue({ id: "7", title: "Waiting one" })] }));
+
+    const text = deps(root);
+    expect(await statusCommand([], text.deps)).toBe(0);
+    expect(text.out.join("\n")).toContain(
+      ["", "issue  title        state    step    since", "2      Blocked one  blocked  review  40m00s", "", "waiting on a decision", "issue  title        state    step          since", "7      Waiting one  waiting  pull-request  30m00s"].join("\n"),
+    );
+
+    const json = deps(root);
+    expect(await statusCommand(["--json"], json.deps)).toBe(0);
+    expect(JSON.parse(json.out[0]!).entries[0].runs.map((r: { issue: string; state: string }) => [r.issue, r.state])).toEqual([
+      ["2", "blocked"],
+      ["7", "waiting"],
+    ]);
+  });
+
+  it("says no issue needs attention when the only run waits on a decision", async () => {
+    const root = await repository("web");
+    await run(root, "7", "pull-request", [start("r1", iso(0)), { type: "run.end", at: iso(30), runId: "r1", outcome: "blocked", kind: "decision" }], true);
+    trackers.set("web", fakeTracker({ issues: [issue({ id: "7", title: "Waiting one" })] }));
+    const { deps: d, out } = deps(root);
+    expect(await statusCommand([], d)).toBe(0);
+    expect(out.join("\n")).toContain("\nno issue needs attention\n\nwaiting on a decision\n");
   });
 
   it("names a daemon whose watch lock holds a live pid, with its start, and a stale watch lock as stale", async () => {

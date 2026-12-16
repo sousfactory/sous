@@ -18,6 +18,7 @@ const LIBRARY: Record<string, Expected> = {
   "next-work": { kind: "module", inputs: [] },
   "close-work": { kind: "module", inputs: ["commits"] },
   merge: { kind: "module", inputs: ["baseBranch", "mergedLabel", "push", "resync"] },
+  "pull-request": { kind: "module", inputs: ["baseBranch", "mergedLabel"] },
   "check-issue": { kind: "prompt", inputs: ["issue"], eval: true, loop: false },
 };
 

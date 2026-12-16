@@ -41,7 +41,7 @@ describe("runFlow: agentic steps", () => {
     expect(requests[2]).toMatchObject({ resumeSession: "s2", prompt: retryPrompt("fail 2") });
 
     expect(session.current).toBe("done");
-    expect(session.scopes["1"]?.["build"]).toEqual({ visits: 1, ok: true, log: "eval of iteration 3", output: { ok: true }, commits: ["c-s3"], session: "s3", costUnknown: 3 });
+    expect(session.scopes["1"]?.["build"]).toEqual({ visits: 1, ok: true, log: "eval of iteration 3", output: { ok: true }, commits: ["c-s3"], summary: "did the thing", session: "s3", costUnknown: 3 });
     expect(session.iterations["build"]).toBe(3);
     expect(ports.events.of("output").map((o) => [o.iteration, o.sessionId, o.eval.ok, o.eval.logTail])).toEqual([
       [1, "s1", false, "fail 1"],
@@ -84,6 +84,13 @@ describe("runFlow: agentic steps", () => {
     expect(session).toMatchObject({ current: "build", blocked: true, iterations: { build: 3 } });
     expect(session.scopes["1"]?.["build"]).toMatchObject({ visits: 1, ok: false, log: "nope", session: "s3" });
     expect(session.history).toEqual([expect.objectContaining({ step: "build", ok: false, next: "blocked" })]);
+  });
+
+  it("blocks an exhausted step as a fix, whatever its routes say", async () => {
+    const sandbox = fakeSandbox({ agent: [answer("s1", false), answer("s2", false), answer("s3", false)] });
+    const build = entryOf("build", "agent", { with: { task: "x" }, routes: [{ to: "blocked", kind: "decision" }] });
+    const { session } = await visit(build, undefined, portsOf(sandbox));
+    expect(session).toMatchObject({ blocked: true, blockedKind: "fix" });
   });
 
   it("takes maxIterations from the entry over the step over the default", async () => {
@@ -321,7 +328,7 @@ describe("runFlow: deterministic steps", () => {
     expect(ports.events.types()).toEqual(["span.open", "output", "span.close"]);
     expect(ports.events.of("output")[0]).toMatchObject({ step: "start", iteration: 1, scope: "1", envelope: { output: { inputs: { a: "1", b: "lit" }, work: { id: "1" }, previous: null } } });
     expect(ports.events.of("output")[0]).not.toHaveProperty("sessionId");
-    expect(session.scopes["1"]?.["start"]).toEqual({ visits: 1, ok: true, log: "", output: { inputs: { a: "1", b: "lit" }, work: expect.objectContaining({ id: "1" }), previous: null, iteration: null }, commits: [], costUnknown: 0 });
+    expect(session.scopes["1"]?.["start"]).toEqual({ visits: 1, ok: true, log: "", output: { inputs: { a: "1", b: "lit" }, work: expect.objectContaining({ id: "1" }), previous: null, iteration: null }, commits: [], summary: "echo", costUnknown: 0 });
     expect(ports.sandbox.requests).toEqual([]);
   });
 
@@ -523,6 +530,34 @@ describe("runFlow: with, routes and scope", () => {
     await expect(visit(none)).rejects.toThrow("s: no route matched");
   });
 
+  it("walks to blocked through a kind: decision route: blocked as a decision, the step record carrying the last summary", async () => {
+    const flow = flowOf(entryOf("start", "echo", { routes: [{ to: "wait" }] }), entryOf("wait", "echo", { routes: [{ to: "blocked", kind: "decision" }] }));
+    const ports = portsOf();
+    const session = await walk(flow, ports);
+    expect(session).toMatchObject({ current: "wait", blocked: true, blockedKind: "decision" });
+    expect(session.scopes["1"]?.["wait"]?.summary).toBe("echo");
+    expect(ports.transitions).toEqual([
+      { from: "start", to: "wait", ok: true },
+      { from: "wait", to: "blocked", ok: true },
+    ]);
+  });
+
+  it("blocks as a fix through a route without kind; the re-entry drops the kind", async () => {
+    const stuck = await visit(entryOf("next-work", "echo", { routes: [{ to: "blocked" }] }));
+    expect(stuck.session).toMatchObject({ blocked: true, blockedKind: "fix" });
+    const again = await visit(entryOf("next-work", "echo", { routes: [{ to: "done" }] }), markBlocked(stuck.session, "decision"));
+    expect(again.session.blocked).toBe(false);
+    expect(again.session).not.toHaveProperty("blockedKind");
+  });
+
+  it("adopts and persists the session the transition hook returns", async () => {
+    const ports = portsOf();
+    const hooked = { ...ports, onTransition: async (s: Session) => ({ ...s, lastBlock: { kind: "fix" as const, comment: "posted" } }) };
+    const session = await runFlow(flowOf(entryOf("a", "echo", { routes: [{ to: "blocked" }] })), sessionOf("a"), hooked);
+    expect(session.lastBlock).toEqual({ kind: "fix", comment: "posted" });
+    expect(ports.persisted.at(-1)?.lastBlock).toEqual({ kind: "fix", comment: "posted" });
+  });
+
   it("routes to done and blocked by name; blocked keeps current without a counter", async () => {
     const stuck = await visit(entryOf("next-work", "echo", { routes: [{ to: "blocked" }] }));
     expect(stuck.session).toMatchObject({ current: "next-work", blocked: true });
@@ -684,7 +719,7 @@ describe("runFlow: events and persistence", () => {
     expect(records[0]).toEqual({ visits: 1, ok: true, log: "", commits: [], costUnknown: 0 });
     expect(records[1]).toEqual({ visits: 1, ok: true, log: "", commits: [], session: "s1", costUnknown: 1 });
     expect(records[2]).toEqual({ visits: 1, ok: true, log: "", commits: [], session: "s2", costUnknown: 2 });
-    expect(records[3]).toEqual({ visits: 1, ok: true, log: "eval of iteration 2", output: { ok: true }, commits: ["c-s2"], session: "s2", costUnknown: 2 });
+    expect(records[3]).toEqual({ visits: 1, ok: true, log: "eval of iteration 2", output: { ok: true }, commits: ["c-s2"], summary: "did the thing", session: "s2", costUnknown: 2 });
     expect(ports.persisted.map((s) => s.iterations["build"])).toEqual([0, 1, 2, 2, 2, 2]);
     expect(ports.persisted.map((s) => s.history.length)).toEqual([0, 0, 0, 1, 1, 2]);
   });

@@ -166,7 +166,7 @@ Two starters are bundled; `--starter <name>` picks one:
 
 | Starter | Holds | Pick it when |
 | --- | --- | --- |
-| `default` (no `--starter`) | the `task`, `feature` and `bench` flows, eleven steps, the plan prompt, templates, the vendored skills, `/sous-plan`, the INSTALL list with `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
+| `default` (no `--starter`) | the `task`, `feature` and `bench` flows, twelve steps, the plan prompt, templates, the vendored skills, `/sous-plan`, the INSTALL list with `sous-run`, the tests | you want a working factory: plan an issue, build, review, fix and merge it |
 | `minimal` | the `bench` flow with its module step `hello-world` and agent steps `tell-a-joke` and `remember`, the INSTALL list with `sous-run`, the tests, a README on adding a step and a flow | you mean to write your own flows and steps from the start; planning is the default's opinion and is left out |
 
 `--starter <dir>` copies any other folder instead. A value with no `/`
@@ -196,7 +196,7 @@ your-project/
     ├── vitest.config.ts
     ├── flows/
     │   ├── task.yaml             # one issue: init → check-issue → plan → implement → review ⇄ fix → sync → review-full → merge
-    │   ├── feature.yaml          # an issue with sub-issues: the same, per sub-issue, then as a whole
+    │   ├── feature.yaml          # an issue with sub-issues: the same, per sub-issue, then as a whole, landed through a pull request
     │   └── bench.yaml            # smoke test: hello-world → tell-a-joke → remember; writes nothing
     ├── steps/
     │   ├── _shared.ts            # helpers the steps share; not a step
@@ -209,6 +209,7 @@ your-project/
     │   ├── verify/               # eval.ts: CHECKS, the project's commands
     │   ├── sync-resolve/
     │   ├── merge/
+    │   ├── pull-request/         # feature's last step: a GitHub PR through gh, needs remote:
     │   ├── hello-world/
     │   ├── remember/             # eval.ts rejects once: the retry must recall a word from the resumed session
     │   └── tell-a-joke/
@@ -284,7 +285,7 @@ project needs no build step. Steps reach the engine through
 `import … from "sous-factory"`.
 
 **The starter is optional.** `sous init` copies `starters/default`: three
-flows (`task`, `feature`, `bench`), eleven steps, the vendored skills, the
+flows (`task`, `feature`, `bench`), twelve steps, the vendored skills, the
 plan prompts and the tests. It is a working factory for a repository
 tracked on GitHub or in bd, and the recommended beginning. Nothing in the engine depends on
 it:
@@ -360,6 +361,36 @@ branch to `origin` after the squash. A local base that diverged from the
 remote's fails the step before anything is squashed; a failed push keeps
 the squash locally, fails the step with the push error and says so on the
 issue. The starter flows carry the line commented out.
+
+**The `feature` flow ends in a pull request** instead of `merge`; it
+needs `remote:` in `sous.yaml` ([chapter 9](#9-settings-sousyaml)) and an
+authenticated `gh`, and the `pull-request` step fails with a message
+naming the setting without it. The first visit pushes the branch, opens a
+squash PR against the base branch, titled with `merge`'s message
+(`feat(#N): <title>`), whose body is what `merge` would have commented
+(the sub-issues and the minor review findings) under `For #N.` with no
+closing keyword; it turns on squash auto-merge when the repository allows
+it, comments the URL on the issue and answers `open`, which the flow
+routes to `blocked` with `kind: decision` ([6.2](#62-done-and-blocked)):
+the run waits, "awaiting review: <url>". Every later visit, a re-entry by
+`sous watch`'s re-check, `<labels>:ready` or `sous run`, reads the PR
+through `gh` and answers in this order:
+
+| PR | Answer | `feature` routes to |
+| --- | --- | --- |
+| merged (auto-merge or by hand) | `merged`: the local base branch fast-forwarded from the remote under `ctx.repoLock` (refused as `merge` refuses a dirty, diverged or switched checkout), sandbox, worktree and branch removed, `sous:merged` set, the merge comment posted | `done` |
+| closed without merge | `closed`, "PR closed without merge: <url>" | `blocked` (fix) |
+| the branch has commits the PR lacks (a fix round, a sync) | pushed to the same PR, `open` | `blocked` (decision) |
+| a review requesting changes, written against the current head | `changes`, `review` = that review's body, then `path:line body` per review comment | `fix-review-full`, with the review as its `input` |
+| merged, but the local branch holds commits the merged head lacks (commits made after the merge) | `unlanded`, nothing cleaned up | `blocked` (fix) |
+| conflicts with the base branch | `stale`, after the local base branch is fast-forwarded from the remote under `ctx.repoLock`; `open` when the branch already holds that base (GitHub's merge state lags behind a push) | `sync`, then `review-full` and back |
+| approved, no auto-merge request | squash-merged through `gh pr merge --squash`, then as merged | `done` |
+| approved, auto-merge pending | `open`, "approved, auto-merge pending: <url>" | `blocked` (decision) |
+| anything else (no verdict, plain comments) | `open`, "awaiting review: <url>" | `blocked` (decision) |
+
+The step never force-pushes, rebases or deletes the remote branch, so
+whatever a human pushed to the PR branch stays. `task` keeps the local
+squash in `merge`.
 
 Watch it in a second terminal with `./sous status <id>` or in the browser
 with `./sous ui`. The UI lists every run, draws the flow with the visited
@@ -561,7 +592,7 @@ issue cannot go through a flow meant for another kind of issue.
 | `agent` | Required for an agentic step, rejected otherwise. Step files name no model. |
 | `with` | Input values. `${{ expr }}` as the whole value keeps its type; inside text it is stringified (objects as JSON). Required inputs must be present, unknown ones are an error. |
 | `resume` | Expression yielding an agent session id: the first iteration continues that session. |
-| `routes` | Ordered `{ to, when }`; first match wins. The last route must be unconditional (no `when`, or `else: true`), unless every `when` is `true`. Quote conditions containing `: `, `[` or `#`. |
+| `routes` | Ordered `{ to, when }`; first match wins. The last route must be unconditional (no `when`, or `else: true`), unless every `when` is `true`. Quote conditions containing `: `, `[` or `#`. A route to `blocked` may add `kind: fix` (the default) or `kind: decision` ([6.2](#62-done-and-blocked)). |
 
 ### 6.2 `done` and `blocked`
 
@@ -569,6 +600,40 @@ Reserved targets. `done` ends the run. `blocked` stops it for a human:
 the step stays current, the lifecycle marks the issue blocked with a
 comment, the worktree is kept. An agentic step that exhausts
 `maxIterations` goes to `blocked` without consulting its routes.
+
+A route to `blocked` says what the human is asked to do with `kind:`:
+
+```yaml
+    routes:
+      - to: blocked
+        when: steps["pull-request"].output.state === "open"
+        kind: decision                        # fix (the default) or decision
+```
+
+- `fix`, the default and what an exhausted step always is: something went
+  wrong and needs a hand. The run line is `blocked in <step> after
+  <duration>, <cost>` at warn, `sous run` exits 1, `sous status` lists the
+  issue as `blocked` among those needing attention, the run viewer shows
+  "Blocked" in red, and the comment reads `Blocked in <step> after N
+  iterations` with the last eval, the worktree and how to resume.
+- `decision`: the run did its work and waits for a verdict taken
+  elsewhere (a review, an approval). The run line is `waiting in <step>
+  after <duration>, <cost>` at info, `sous run` exits 0, `sous status`
+  lists the issue as `waiting`, apart from those needing attention, the
+  run viewer shows "Waiting" in amber, and the comment reads ``Waiting in
+  `<step>`: <the step's last summary>``, then the pushed branch (or the
+  worktree when nothing was pushed), then how it resumes: `sous watch`
+  re-checks it every `recheckMinutes` minutes
+  ([chapter 9](#9-settings-sousyaml)), and `<labels>:ready` or `sous run
+  <issue>` re-enter it now.
+
+Both kinds set `<labels>:blocked`, keep the worktree and re-enter the
+same way; the kind belongs to the block, not to the issue, so a later
+block of the same run may be the other kind. A block whose kind and
+comment text equal those of the run's last posted block posts no new
+comment; the state label is set again all the same. `validate` refuses
+`kind` on a route to anything but `blocked`, and any value but `fix` and
+`decision`.
 
 ### 6.3 Validation
 
@@ -600,6 +665,7 @@ JavaScript, compiled once, not sandboxed.
 | `ctx.templatesDir` | absolute `templates/` path: the shapes a prompt writes (`spec.md`, `child.md`, `task.md`) | `{{ctx.templatesDir}}` | ✓ | ✓ | ✓ |
 | `ctx.flow`, `ctx.branch`, `ctx.previous` | flow name, run branch, entry visited before | — | ✓ | ✓ | ✓ |
 | `ctx.baseBranch` | the `baseBranch` setting ([chapter 9](#9-settings-sousyaml)): the branch the worktree forks from, which the starter flows sync from, review against and merge onto | — | ✓ | ✓ | ✓ |
+| `ctx.remote` | the `remote` setting ([chapter 9](#9-settings-sousyaml)): where a blocked run's branch is pushed; undefined when unset | — | ✓ | ✓ | ✓ |
 | `ctx.iteration` | iteration of the visit (0: re-entry eval) | — | — | ✓ | `when` |
 | `ctx.readFile(path)`, `ctx.repoFiles(paths)` | worktree files; `repoFiles` gives `### <path>` + content | — | ✓ | ✓ | ✓ |
 | `ctx.exec(cmd, opts?)` | `{ code, stdout, stderr }` in the worktree; never throws | — | ✓ | ✓ | — |
@@ -689,8 +755,8 @@ proceeds. The levels, from least to most:
 | Level | Shows |
 | --- | --- |
 | `error` | a run that crashed: `crashed in <step>: <error>` |
-| `warn` (also `quiet`) | the above, a run that blocked (`blocked in <step> after <duration>, <cost>`) or was interrupted (`interrupted in <step>`), and an agent call whose output did not validate or whose process failed |
-| `info` (the default) | the above, `starting` or `resuming` the issue at a step in its worktree, the spec source, `<step>: start` per step, `<step> -> <next> (<duration>, <cost>)` per transition, `done in <duration>, <cost>`, and the final line naming the outcome |
+| `warn` (also `quiet`) | the above, a run that blocked as a fix (`blocked in <step> after <duration>, <cost>`) or was interrupted (`interrupted in <step>`), and an agent call whose output did not validate or whose process failed |
+| `info` (the default) | the above, `starting` or `resuming` the issue at a step in its worktree, the spec source, `<step>: start` per step, `<step> -> <next> (<duration>, <cost>)` per transition, `done in <duration>, <cost>`, a run that blocked as a decision (`waiting in <step> after <duration>, <cost>`), and the final line naming the outcome |
 | `debug` | the above, the run start (flow, sha, pid, host, spec source, resume point), each `prepare` verdict, each iteration's start (agent, model, resumed) and end (commits, cost, stopped after its answer), each eval verdict, and each envelope summary with the eval's log tail when it failed; from the adapters, each tracker request by its verb and issue (`gh issue view 83`, `gh api POST repos/acme/web/issues/83/sub_issues`, `bd update bd-a3f8`) and each agent process before it starts (`agent claude <model>`, with `, resuming session <id>` when it resumes one) |
 | `trace` | the above, and from the adapters each git command (`git rev-parse HEAD (in <dir>)`), each host command an eval, a shell step or the agent runs (`exec <command> (in <dir>)`), and each line the agent writes to its log as it is written |
 
@@ -791,15 +857,17 @@ error.
 ```yaml
 engine: ^0.9.0                                    # the engines these definitions are written for; sous init writes it
 baseBranch: main
+remote: origin                                    # a blocked run pushes its branch here, a re-entry fast-forwards from it; unset: none
 branch: feature/${{ issue.id }}-${{ slug }}       # JS over issue { id, title } and slug
 lifecycle: core                                   # core: the run claims, blocks and closes its issue; steps: steps do all writes
 idleTimeoutSeconds: 1800                          # agent idle timeout
+recheckMinutes: 10                                # sous watch re-checks this machine's decision blocks this often; 0: never
 uiPort: 4680                                      # sous ui on 127.0.0.1:<uiPort>; one per project on a machine, --port wins
 tracker:                                          # where this repository's issues live; no key has a default
   type: github                                    # github, beads, local, or the path of a project module
   repo: acme/api                                  # github: owner/name of the repository the issues live in; local: dir
   shared: false                                   # true when the tracker holds the issues of several repositories
-  labels: sous                                    # sous:running / sous:blocked by the run, sous:merged by the merge step
+  labels: sous                                    # sous:running / sous:blocked by the run, sous:merged by merge or pull-request
 name: api                                         # this repository in repo:<name> labels; unset: origin's repo part, else the folder
 repos: { api: ../api }                            # the repositories sous run and sous watch serve from here; unset: this one
 specsDir: ../specs                                # spec folders: <specsDir>/<issue>-<slug>/
@@ -812,8 +880,8 @@ runsDir: runs                                     # gitignored
 ```
 
 Folders are relative to `.sous/`; `repos` paths to the repository
-([how-to 21](#21-multi-repo-setup)). `engine`, `tracker`, `name` and
-`repos` have no default; `engine` and `tracker` are required.
+([how-to 21](#21-multi-repo-setup)). `engine`, `tracker`, `name`,
+`remote` and `repos` have no default; `engine` and `tracker` are required.
 
 **The `tracker:` block.** `type`, `shared` and `labels` are required, and
 so is the type's location: `repo: owner/name` for `github`, `dir` (relative
@@ -864,6 +932,26 @@ the starter's sync, review-full and merge entries and the verify eval take
 it from there, so changing the setting is all a project on another base
 branch does.
 
+`remote` names a git remote of the checkout (`origin`). With it, a blocked
+run's branch leaves the machine and comes back
+([chapter 11](#resume-and-interrupts)): the run pushes it on the way into
+`blocked`, and the next run of the issue fetches it and fast-forwards the
+worktree before the first step, so the spec can be amended, a test fixed
+or a commit pushed from anywhere. Steps read it as `ctx.remote`,
+undefined when unset. Unset, nothing is pushed or fetched. The starter's
+`merge` step keeps its own `push` input for the base branch; its
+`pull-request` step, the last of the `feature` flow, needs the setting
+and pushes the run branch and opens the PR there
+([chapter 3](#3-your-first-run)).
+
+`recheckMinutes` (a whole number, default 10) is how often `sous watch`
+re-checks the runs on this machine blocked as a decision
+([6.2](#62-done-and-blocked)): it sets `<labels>:ready` on each such issue
+that is open, carries `<labels>:blocked` (not `ready` or `running`) and
+whose lock no live run holds, so the ordinary ready path re-enters it and
+the step reads what changed. A run blocked as a fix and a run recorded on
+another machine are never touched. `0` turns the re-check off.
+
 ## 10. Trackers
 
 The tracker is where issues come from and where the run's state goes. The
@@ -894,7 +982,7 @@ engine talks to it through one port, `Tracker`, which steps reach as
 `claim`, `block` and `close` are the run's lifecycle
 ([chapter 11](#11-run-record-lifecycle-resume)); `setStateLabel` and
 `comment` are what steps use for everything else, such as the
-`sous:merged` label the `merge` step sets. The authoring verbs, from
+`sous:merged` label the `merge` and `pull-request` steps set. The authoring verbs, from
 `create` to `comments`, are what `sous issue` runs
 ([chapter 12](#12-cli)).
 
@@ -1010,11 +1098,14 @@ templates say they mean, to the starter alone.
 
 `session.json` (schema 9) holds what a run needs to continue: `current`,
 `previous`, `work`, `scopes` (the `steps.<id>` records per work item),
-`workProgress`, `history`, `iterations`, `blocked`, `closed` (the
-lifecycle has closed the issue of a finished run) and `engine` (the
+`workProgress`, `history`, `iterations`, `blocked`, `blockedKind` (`fix`
+or `decision`, while blocked), `lastBlock` (the kind and text of the last
+block comment posted, so an unchanged one is not posted again), `closed`
+(the lifecycle has closed the issue of a finished run) and `engine` (the
 version of the engine that last started it). Each step record
 carries `costUsd` (absent until an agent call reported a cost) and
-`costUnknown`, cumulative over the step's visits like `visits`. A file of another
+`costUnknown`, cumulative over the step's visits like `visits`, and
+`summary`, the summary of the visit's last envelope. A file of another
 schema is an error, not a migration. Every checkpoint is written beside
 the file and renamed into place, with the previous one kept as
 `session.json.bak`, so a crash mid-write never leaves a run that cannot
@@ -1022,7 +1113,16 @@ continue.
 
 `events.jsonl` is append-only observability: `run.start/end`,
 `span.open/close` (one span per visit), `prepare.start/end`,
-`iteration.agent.start/end`, `iteration.eval.start/end` and `output`.
+`iteration.agent.start/end`, `iteration.eval.start/end`, `output`, and,
+with a `remote` set, `branch.push` and `branch.sync`. The `run.end` of a
+blocked run carries the block's `kind` (`fix` or `decision`; absent in
+older logs, which read as `fix`), which the renderer, `sous status`, the
+run viewer and the daemon take it from.
+`branch.push` (`remote`, `branch`, the pushed `sha`, `error` when the push
+failed) prints `pushed <branch> to <remote>` at info, a failure at warn.
+`branch.sync` (`remote`, `branch`, `outcome`, `heads.local` and
+`heads.remote`) prints `fast-forwarded <branch> from <remote>` at info,
+the `level` and `missing` outcomes at debug and `diverged` at warn.
 `sous status` and `sous ui` fold it into a timeline; the `skills` events
 an older engine wrote are skipped.
 `iteration.agent.end` carries the call's `usage` and its `costUsd` when
@@ -1054,7 +1154,7 @@ off and leaves the tracker to steps, which reach the same calls as
 `ctx.tracker.claim`, `block` and `close`. A flow may set its own
 `lifecycle:` (the `bench` flow uses `steps`, so trying it on an issue
 changes nothing). Everything else on the tracker, such as the
-`<prefix>:merged` label the `merge` step sets through
+`<prefix>:merged` label the `merge` and `pull-request` steps set through
 `ctx.tracker.setStateLabel`, is a step's doing.
 
 ### Resume and interrupts
@@ -1075,6 +1175,21 @@ changes nothing). Everything else on the tracker, such as the
   was recorded; with neither, the agent runs again. Only a result the
   agent actually answered in this visit counts: a failed iteration records
   none, and a new visit starts without the previous visit's.
+- With `remote:` set, the branch leaves the machine on `blocked`: the run
+  pushes it to the remote (never forced) before the blocked comment, under
+  either lifecycle, and the comment names `<remote>/<branch>`. A failed
+  push leaves the run blocked as it is, and the comment carries git's
+  error. The re-entry after a block asks the remote for the branch and
+  fast-forwards the worktree before the step's eval, so what a human
+  pushed from elsewhere is what the run continues on. Three outcomes: the
+  remote has no such branch, or it is level with or behind the worktree:
+  nothing changes and the run goes on; the worktree was behind: it is
+  fast-forwarded and the run goes on; the two diverged (each holds commits
+  the other lacks): nothing changes, no step runs, and the run ends
+  blocked again with a comment naming both heads, to be reconciled by
+  hand. A first start and the rerun of a crashed run neither push nor
+  fetch. A remote that cannot be reached on re-entry fails the run before
+  any step, leaving it blocked for the next try.
 - `ctx.spec` is resolved from the worktree when each step starts (one
   file read, no tracker call), and `ctx.work` from the tracker at every
   start, so a spec written by the `plan` step or edited on the branch,
@@ -1092,15 +1207,17 @@ changes nothing). Everything else on the tracker, such as the
   issue. Runs on different issues go in parallel, each in its own worktree
   and branch; start each with its own `sous run`. A stale lock is reported
   and removed by hand. Parallel runs share the base-branch checkout that
-  `merge` squashes into. In `task` and `feature`, a `merge` that finds
+  `merge` squashes into. In `task`, a `merge` that finds
   base commits its branch lacks lands nothing and routes back to `sync`
   (`resync: ${{ true }}`; blocked after three such visits), so only
   synced, checked and reviewed code lands. The check and the squash run
   under `ctx.repoLock` (`.sous/locks/repo.mutex`), so two merges never
   interleave: the second waits, then sees the base move and routes back
   to `sync`. With `push: <remote>` the fast-forward from the remote and
-  the push run inside the same lock. A stale `repo.mutex` from a crashed
-  run is taken over.
+  the push run inside the same lock. The `pull-request` step's
+  bookkeeping on a merged PR (the base branch fast-forwarded from the
+  remote, the worktree and branch removed) takes the same lock. A stale
+  `repo.mutex` from a crashed run is taken over.
 - Modules should be idempotent; they run again on re-entry.
 
 ## 12. CLI
@@ -1125,7 +1242,9 @@ sous ui [--port n]                    # the run viewer on 127.0.0.1:4680, or the
 unless `--flow` names one. `sous status` without an issue prints the
 factory overview: the single repository or the home's entries with their
 trackers, whether a daemon and the run viewer are up, and one row per
-running, blocked, crashed, interrupted and ready issue. It reads the
+running, blocked, crashed, interrupted and ready issue, then, under
+`waiting on a decision`, each run blocked as a decision with the state
+`waiting` (`--json` lists it among the runs with that state). It reads the
 tracker only for titles and ready issues, says so in a note when an
 entry's tracker is not built or does not answer, still printing the
 other entries, and writes nothing. `sous status <issue>` reads the run
@@ -1135,7 +1254,7 @@ run` recorded under the tracker's full id. The starter's `.sous/sous` wrapper ru
 directory. The project root is `SOUS_ROOT`, else the cwd when it is named
 `.sous`, else `<cwd>/.sous`; the repository is its parent. Exit codes: 2
 bad arguments, validation errors, an issue no flow or several flows
-accept, or an issue the named flow's `allowedLabels` refuse; 1 blocked, crashed, lock held or flow mismatch; 0 done; 130/143
+accept, or an issue the named flow's `allowedLabels` refuse; 1 blocked as a fix, crashed, lock held or flow mismatch; 0 done or blocked as a decision; 130/143
 interrupted. `sous watch --once` exits 0 after its pass, 1 when the
 tracker could not be asked; `sous watch` exits 130/143 on a signal and 1
 when another one is live ([how-to 20](#20-run-as-an-automated-loop)).
@@ -1648,7 +1767,7 @@ The daemon's own lines carry levels too:
 
 | Level | Line |
 | --- | --- |
-| `info` | a run started or rerun after a crash, with its command and pid; `running in <repository>` for an issue picked through a shared tracker; each skipped issue and why |
+| `info` | a run started or rerun after a crash, with its command and pid; `running in <repository>` for an issue picked through a shared tracker; each skipped issue and why; `waiting on a decision; set <labels>:ready to re-check it` for each decision block it hands back |
 | `warn` | a run that exited with a failure code or a signal, with the last line of its stderr; `crashed again; set <labels>:blocked` |
 | `debug` | a poll that started nothing, naming the tracker it asked |
 
@@ -1659,7 +1778,16 @@ nothing; at `debug` each poll shows that it is alive. `./sous status` shows the 
 or none) and one row per issue in this order: running, blocked,
 crashed, interrupted, then ready, the issues carrying `<labels>:ready`
 (an issue handed back after a block, a crash or an interrupt among
-them).
+them), and apart from those the runs waiting on a decision.
+
+**Decision blocks are re-checked.** Every `recheckMinutes` (default 10,
+`0` off), at the start of a pass, the daemon sets `<labels>:ready` on each
+issue whose run on this machine is blocked as a decision, is open,
+carries `<labels>:blocked` and whose lock no live run holds, as `sous
+issue ready` would. The same pass then starts it like any hand-back, and
+its step reads what changed (a review, a merge); a run that blocks again
+with the same comment posts nothing new. A decision block exits 0, so the
+daemon logs no failure for it.
 
 **The hand-back after blocked.** A `sous:blocked` issue is left alone.
 Fix what the comment asks, then add `sous:ready`: the next pass runs the

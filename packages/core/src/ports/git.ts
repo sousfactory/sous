@@ -45,9 +45,12 @@ export type Git = {
    * Fetches `branch` from `remote` into `<remote>/<branch>` and fast-forwards
    * `branch`, which must be the branch checked out at `cwd`, to it. True when
    * the branch now contains the remote's (fast-forwarded, already level, or
-   * ahead); false when the two diverged, and nothing was changed.
+   * ahead, or the remote has no such branch); false when the two diverged,
+   * and nothing was changed.
    */
   fastForward(cwd: string, branch: string, remote: string): Promise<boolean>;
+  /** The sha `branch` stands at on `remote`, asked of the remote itself; undefined when the remote has no such branch. */
+  remoteHead(cwd: string, branch: string, remote: string): Promise<string | undefined>;
   /** `git push <remote> <branch>`: lands the local branch on the remote's branch of the same name; never forces. */
   push(cwd: string, branch: string, remote: string): Promise<void>;
   /** Force-removes the worktree at `path`; a no-op when it is not a registered worktree. */

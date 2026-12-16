@@ -1,7 +1,7 @@
 /**
  * Lands one sub-issue: comments its commits, closes it, marks the work done.
  * Idempotent so a rerun after a crash posts no second comment. The parent
- * issue is left for `merge` to close.
+ * issue is left for the run's lifecycle to close once it lands.
  */
 import { SousError, type RunFn } from "sous-factory";
 
@@ -27,7 +27,7 @@ export const closeWorkComment = (parent: string, branch: string, commits: readon
 
 export default (async (ctx, inputs) => {
   const work = ctx.work;
-  if (work.id === ctx.issue.id) throw new SousError(`close-work: ${work.ref} is the issue itself, not a sub-issue; merge closes it`);
+  if (work.id === ctx.issue.id) throw new SousError(`close-work: ${work.ref} is the issue itself, not a sub-issue; the run closes it once it lands`);
   const commits = commitsInput(inputs["commits"]);
 
   const closed = await ctx.tracker.isClosed(work.id);

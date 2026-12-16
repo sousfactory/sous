@@ -29,6 +29,8 @@ const statusLine = (node: StepNode, now: number): string => {
       return "is queued: this run has not reached it yet";
     case "skipped":
       return "was skipped: no route led here";
+    case "attention":
+      return "waits for a decision taken elsewhere";
   }
 };
 

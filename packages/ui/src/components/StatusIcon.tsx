@@ -2,7 +2,7 @@
  * The GitHub Actions status icons: Octicons for the settled states and
  * GitHub's own rotating ring for a job in progress.
  */
-import { CheckCircleFillIcon, CircleIcon, SkipIcon, StopIcon, XCircleFillIcon } from "@primer/octicons-react";
+import { CheckCircleFillIcon, CircleIcon, ClockIcon, SkipIcon, StopIcon, XCircleFillIcon } from "@primer/octicons-react";
 import type { Status } from "../../server/model";
 
 export const STATUS_LABEL: Record<Status, string> = {
@@ -12,6 +12,7 @@ export const STATUS_LABEL: Record<Status, string> = {
   queued: "Queued",
   skipped: "Skipped",
   cancelled: "Cancelled",
+  attention: "Waiting",
 };
 
 export const STATUS_COLOR: Record<Status, string> = {
@@ -21,6 +22,7 @@ export const STATUS_COLOR: Record<Status, string> = {
   queued: "var(--fgColor-muted)",
   skipped: "var(--fgColor-muted)",
   cancelled: "var(--fgColor-muted)",
+  attention: "var(--fgColor-attention)",
 };
 
 const InProgress = ({ size }: { size: number }) => (
@@ -40,6 +42,7 @@ export const StatusIcon = ({ status, size = 16 }: { status: Status; size?: numbe
     queued: <CircleIcon {...props} />,
     skipped: <SkipIcon {...props} />,
     cancelled: <StopIcon {...props} />,
+    attention: <ClockIcon {...props} />,
   }[status];
   return (
     <span role="img" aria-label={STATUS_LABEL[status]} data-status={status} style={{ color: STATUS_COLOR[status], display: "inline-flex", flexShrink: 0 }}>

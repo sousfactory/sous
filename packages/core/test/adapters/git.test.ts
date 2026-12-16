@@ -229,6 +229,19 @@ describe("git adapter (real repository)", () => {
       expect(await git.headSha(main)).toBe(local);
     });
 
+    it("fastForward changes nothing and answers true when the remote has no such branch", async () => {
+      await repo.git(["checkout", "-q", "-b", "feature/9-x"]);
+      const local = await repo.commitFile("f.txt", "f\n", "feat: local only");
+      expect(await git.fastForward(main, "feature/9-x", "origin")).toBe(true);
+      expect(await git.headSha(main)).toBe(local);
+    });
+
+    it("remoteHead is the remote's sha of the branch, undefined when the remote has none, and fails on an unknown remote", async () => {
+      expect(await git.remoteHead(main, "main", "origin")).toBe(await remoteHead());
+      expect(await git.remoteHead(main, "feature/9-x", "origin")).toBeUndefined();
+      await expect(git.remoteHead(main, "main", "nope")).rejects.toThrow(/git ls-remote failed/);
+    });
+
     it("fastForward fails on an unknown remote", async () => {
       await expect(git.fastForward(main, "main", "nope")).rejects.toThrow(/git fetch failed/);
     });

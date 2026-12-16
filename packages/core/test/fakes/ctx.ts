@@ -29,6 +29,8 @@ export type FakeCtxOptions = {
   branch?: string;
   /** `ctx.baseBranch`; `main` by default. */
   baseBranch?: string;
+  /** `ctx.remote`; unset by default. */
+  remote?: string;
   repoRoot?: string;
   worktree?: string;
 };
@@ -63,6 +65,7 @@ export const ctxOf = (options: FakeCtxOptions = {}): FakeCtx => {
     flow: "feature",
     branch,
     baseBranch: options.baseBranch ?? "main",
+    ...(options.remote !== undefined ? { remote: options.remote } : {}),
     repoRoot: options.repoRoot ?? REPO,
     templatesDir: "/repo/.sous/templates",
     sandbox,

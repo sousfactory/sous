@@ -1,6 +1,7 @@
 # feature: a parent issue delivered sub-issue by sub-issue, then reviewed as
-# a whole. Syncing repeats until the base branch is quiet so only reviewed
-# code lands.
+# a whole and landed through a pull request. Syncing repeats until the base
+# branch is quiet so only reviewed code reaches the PR. Needs remote: in
+# sous.yaml; the task flow squashes locally instead.
 # Review rounds are capped per scope by `steps.<id>.visits`; an agent that
 # exhausts its iterations goes to blocked on its own.
 allowedLabels: [type:feature]
@@ -90,10 +91,10 @@ steps:
     routes:
       # Review the branch the first time, and again whenever this sync brought
       # anything in from the base branch (a conflict always did): only reviewed code lands.
-      # A quiet base branch after a passed review goes straight to merge.
+      # A quiet base branch after a passed review goes straight to the pull request.
       - to: review-full
         when: 'steps["review-full"] === undefined || prepared.output.moved || prepared.output.conflict'
-      - to: merge
+      - to: pull-request
         else: true
 
   - id: review-full
@@ -115,28 +116,33 @@ steps:
     uses: fix
     agent: { kind: claude, model: claude-opus-5-5 }
     with:
-      input:     ${{ steps["review-full"].log }}
+      # The PR's review when the pull request asked for changes, else review-full's findings.
+      input:     '${{ ctx.previous === "pull-request" ? steps["pull-request"].output.review : steps["review-full"].log }}'
       inputKind: review
       diffRange: ${{ ctx.baseBranch + "...HEAD" }}
     routes:
       - to: review-full
 
-  - id: merge
-    uses: merge
+  # Pushes the branch and opens a squash PR with auto-merge, then waits as a
+  # decision; each re-entry (the daemon re-checks every recheckMinutes) reads
+  # the PR. A fix round answers a review; its commits update the same PR.
+  - id: pull-request
+    uses: pull-request
     with:
       baseBranch: ${{ ctx.baseBranch }}
       mergedLabel: sous:merged
-      resync: ${{ true }}
-      # Land the result on a remote too: fast-forward the base branch from it
-      # first, push it after the squash.
-      # push: origin
     routes:
-      # Another run merged into the base branch since the last sync: sync again,
-      # so its new commits are merged in, checked and reviewed before anything
-      # lands. A base branch that keeps moving under the merge stops the run.
       - to: blocked
-        when: 'result.output.stale && steps.merge.visits >= 3'
-      - to: sync
-        when: result.output.stale
+        kind: decision
+        when: 'result.output.state === "open"'
       - to: done
+        when: 'result.output.state === "merged"'
+      - to: fix-review-full
+        when: 'result.output.state === "changes"'
+      # The PR conflicts with the base branch: merge it in, check and review it, push again.
+      - to: sync
+        when: 'result.output.state === "stale"'
+      # Closed without merge, or merged without commits made here since
+      # (unlanded): a human reopens the PR, opens a new one or closes the issue.
+      - to: blocked
         else: true

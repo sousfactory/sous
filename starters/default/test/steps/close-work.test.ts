@@ -58,7 +58,7 @@ describe("close-work", () => {
   });
 
   it("refuses the issue itself on the bench, and fails before touching Tracker on malformed commits", async () => {
-    await expect(closeWork(ctxOf().ctx, { commits: [] })).rejects.toThrow("close-work: #1 is the issue itself, not a sub-issue; merge closes it");
+    await expect(closeWork(ctxOf().ctx, { commits: [] })).rejects.toThrow("close-work: #1 is the issue itself, not a sub-issue; the run closes it once it lands");
     const f = setup();
     await expect(closeWork(f.ctx, { commits: "nope" })).rejects.toThrow('input "commits"');
     expect(f.tracker.issues.get("14")?.state).toBe("open");

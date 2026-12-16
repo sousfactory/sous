@@ -4,7 +4,7 @@
  * eval. The swim lanes of `sous status` and `sous ui` are the work items the
  * visits operated on.
  */
-import type { AgentKind } from "../config/flow.js";
+import type { AgentKind, BlockKind } from "../config/flow.js";
 import type { PrepareVerdict } from "../index.js";
 import type { AgentOutcome, Event, RunOutcome, TokenUsage } from "./events.js";
 import type { SpecSource } from "./spec.js";
@@ -24,6 +24,8 @@ export type RunSegment = {
   outcome?: RunOutcome;
   /** Why a `crashed` segment ended, from its `run.end`. */
   error?: string;
+  /** What a `blocked` segment's block asks of the human, from its `run.end`; absent in older logs (a fix). */
+  kind?: BlockKind;
   pid: number;
   host: string;
   sha: string;
@@ -143,7 +145,7 @@ const apply = ({ runs, spans }: Timeline, event: Event): Timeline => {
       return { runs: [...runs, run], spans };
     }
     case "run.end":
-      return { runs: applyToRun(runs, event.runId, (run) => ({ ...run, endedAt: event.at, outcome: event.outcome, ...(event.error !== undefined ? { error: event.error } : {}) })), spans };
+      return { runs: applyToRun(runs, event.runId, (run) => ({ ...run, endedAt: event.at, outcome: event.outcome, ...(event.error !== undefined ? { error: event.error } : {}), ...(event.kind !== undefined ? { kind: event.kind } : {}) })), spans };
     case "span.open": {
       const { at, spanId, runId, step, scope } = event;
       return { runs, spans: [...spans, { id: spanId, runId, step, scope, startedAt: at, iterations: [], costUnknown: 0 }] };
@@ -228,6 +230,8 @@ const apply = ({ runs, spans }: Timeline, event: Event): Timeline => {
         ),
       };
     case "output":
+    case "branch.push":
+    case "branch.sync":
       return { runs, spans };
   }
 };

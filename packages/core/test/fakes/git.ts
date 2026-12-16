@@ -25,6 +25,8 @@ export type FakeGitState = {
   remoteAhead: boolean;
   /** `fastForward` answers false (local and remote diverged) while true. */
   diverged: boolean;
+  /** `remoteHead` per branch: the sha the remote holds; a branch absent here is missing on the remote. A `fastForward` while `remoteAhead` moves HEAD to it. */
+  remoteHeads: Record<string, string>;
   /** `push` rejects with this message when set. */
   pushError?: string;
 };
@@ -55,6 +57,7 @@ export const fakeGit = (overrides: Partial<FakeGitState> & { existing?: string[]
     worktrees: {},
     remoteAhead: false,
     diverged: false,
+    remoteHeads: {},
     ...overrides,
   };
   const existing = new Set(overrides.existing ?? ["main"]);
@@ -153,8 +156,14 @@ export const fakeGit = (overrides: Partial<FakeGitState> & { existing?: string[]
       if (state.remoteAhead) {
         for (const pair of [...state.ancestors]) if (pair.startsWith(`${branch}..`)) state.ancestors.delete(pair);
         state.remoteAhead = false;
+        const head = state.remoteHeads[branch];
+        if (head !== undefined) mergeHead = head;
       }
       return true;
+    },
+    async remoteHead(cwd, branch, remote) {
+      record("remoteHead", cwd, branch, remote);
+      return state.remoteHeads[branch];
     },
     async push(cwd, branch, remote) {
       record("push", cwd, branch, remote);

@@ -124,6 +124,15 @@ describe("ctx", () => {
     expect(ctxPlaceholders(buildCtx(d, state()))).not.toHaveProperty("ctx.baseBranch");
   });
 
+  it("carries the remote setting as ctx.remote, undefined when it is unset, for modules and evals alike", () => {
+    expect(buildCtx({ ...deps(), remote: "origin" }, state()).remote).toBe("origin");
+    expect(buildCtx({ ...deps(), remote: "origin" }, state({ iteration: 1 })).remote).toBe("origin");
+    expect(buildCtx(deps(), state()).remote).toBeUndefined();
+    expect(buildCtx(deps(), state())).not.toHaveProperty("remote");
+    expect(ctxOf({ remote: "upstream" }).ctx.remote).toBe("upstream");
+    expect(ctxOf().ctx.remote).toBeUndefined();
+  });
+
   it("ctxOf runs on main unless told another base branch", () => {
     expect(ctxOf().ctx.baseBranch).toBe("main");
     expect(ctxOf({ baseBranch: "dev" }).ctx.baseBranch).toBe("dev");

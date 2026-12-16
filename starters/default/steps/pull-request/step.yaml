@@ -1,0 +1,18 @@
+name: pull-request
+description: "Land the branch through a GitHub pull request: the first visit pushes the branch, opens a squash PR with auto-merge and answers open; later visits read the PR and answer merged (after the local bookkeeping), changes (with the review), stale (conflicts with the base), closed, or open again. Needs ctx.remote; never force-pushes or rebases."
+
+inputs:
+  baseBranch: { required: true, description: "the branch the pull request targets and the local checkout is fast-forwarded on once merged (the baseBranch setting)" }
+  mergedLabel: { required: false, description: "state label to set on the issue once the PR is merged, e.g. sous:merged; absent sets none" }
+
+run:
+  module: ./run.ts
+  output:
+    type: object
+    required: [state, url, number]
+    properties:
+      state: { enum: [open, merged, changes, stale, closed, unlanded], description: "open: waiting on a review or on auto-merge; merged: landed and cleaned up; changes: a review requested changes; stale: the PR conflicts with the base, which was fast-forwarded from the remote; closed: closed without merge; unlanded: merged without commits the branch holds locally, nothing cleaned up" }
+      url: { type: string, description: "the pull request" }
+      number: { type: integer, description: "the pull request's number" }
+      review: { type: string, description: "with changes: the latest changes-requested review's body, then one path:line body line per review comment" }
+      autoMerge: { type: boolean, description: "on the visit that opened the PR: whether squash auto-merge was enabled" }

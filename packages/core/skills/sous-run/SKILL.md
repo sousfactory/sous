@@ -63,11 +63,13 @@ ui: <url | not running (sous ui)>
   an `entry` column comes first. A title that starts with the entry's
   name and a colon (`<name>: …`) drops that prefix, so the row stays
   short. Sort the rows by state (running,
-  blocked, crashed, interrupted, ready), then by the entries' order in
+  blocked, crashed, interrupted, ready, waiting), then by the entries' order in
   the JSON, then by issue number; do this yourself, whatever order the
   JSON lists them in. `since` is an ISO time; print how
   long ago (`12m`, `3h`, `2d`). An empty table is the line `no issue needs
-  attention`.
+  attention`; a `waiting` run (blocked as a decision, it waits for a
+  verdict elsewhere) needs none, so a table of only such rows follows
+  that line.
 - **The done line.** The sum of `done` over the entries, only when it is
   more than zero.
 - **Notes.** After the table and the done line, one line each, in this
@@ -103,8 +105,8 @@ turn.
   was removed and nothing ran.
 - A run takes long. Start it in the background when the session can, and
   answer with the issue and how to watch it (`sous status <issue>` or the
-  ui line). Report its exit when it ends: 0 done, 1 blocked or crashed or
-  lock held, 2 refused (say the engine's message).
+  ui line). Report its exit when it ends: 0 done or waiting on a decision,
+  1 blocked or crashed or lock held, 2 refused (say the engine's message).
 
 ## Hand-off
 

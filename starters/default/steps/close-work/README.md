@@ -10,4 +10,4 @@ Closes the current sub-issue: comments its commits, closes it, marks it done in 
 | Eval | — |
 | Used by | `feature` |
 
-Refuses when the issue itself is on the bench; `merge` closes that.
+Refuses when the issue itself is on the bench; the run's lifecycle closes that once `pull-request` or `merge` lands it.

@@ -18,10 +18,11 @@ import { formatCost, visitLanes, type Agent, type Cost, type AgentOutcome, type 
  */
 export type CostView = Cost & { cost: string };
 
-export type Status = "success" | "failure" | "in_progress" | "queued" | "skipped" | "cancelled";
+/** GitHub's statuses, plus `attention`: a run that did its work and waits for a decision taken elsewhere. */
+export type Status = "success" | "failure" | "in_progress" | "queued" | "skipped" | "cancelled" | "attention";
 
-/** The run outcomes of core, plus `running` (live) and `stale` (no end, process gone). */
-export type Outcome = RunOutcome | "running" | "stale" | "unknown";
+/** The run outcomes of core, plus `waiting` (blocked as a decision), `running` (live) and `stale` (no end, process gone). */
+export type Outcome = RunOutcome | "waiting" | "running" | "stale" | "unknown";
 
 export type RunSummary = {
   issue: string;
@@ -229,6 +230,7 @@ const OUTCOME_STATUS: Record<Outcome, Status> = {
   running: "in_progress",
   done: "success",
   blocked: "failure",
+  waiting: "attention",
   crashed: "failure",
   stale: "failure",
   interrupted: "cancelled",
@@ -252,13 +254,14 @@ const agentSkippedOf = (span: Span): { agentSkipped?: { reason?: string } } => {
 
 /** The outcome of a run segment; only the latest one can be running, and only while live. */
 const segmentOutcome = (run: RunSegment, isLatest: boolean, live: boolean): Outcome => {
+  if (run.outcome === "blocked" && run.kind === "decision") return "waiting";
   if (run.outcome !== undefined) return run.outcome;
   return isLatest && live ? "running" : "stale";
 };
 
 /** Without any run segment the session alone tells how far it got. */
 const sessionOutcome = (session: Session, live: boolean): Outcome =>
-  live ? "running" : session.current === "done" ? "done" : session.blocked ? "blocked" : "unknown";
+  live ? "running" : session.current === "done" ? "done" : session.blocked ? (session.blockedKind === "decision" ? "waiting" : "blocked") : "unknown";
 
 /** Keyed by run id. */
 type Outcomes = ReadonlyMap<string, Outcome>;

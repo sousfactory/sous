@@ -45,7 +45,7 @@ describe("the /sous-run skill", () => {
   });
 
   it("sorts the table itself by state, then entry, then issue, and does not claim the JSON comes ordered", () => {
-    expect(flat).toContain("Sort the rows by state (running, blocked, crashed, interrupted, ready), then by the entries' order in the JSON, then by issue");
+    expect(flat).toContain("Sort the rows by state (running, blocked, crashed, interrupted, ready, waiting), then by the entries' order in the JSON, then by issue");
     expect(flat).not.toContain("already comes in");
   });
 

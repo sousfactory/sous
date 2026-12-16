@@ -214,7 +214,10 @@ sous run <name>#<issue>       # in a home repository: the issue of entry <name>'
 
 A run that cannot go on stops `blocked`: the issue gets a comment saying
 where and why, the worktree stays. Fix it by hand and run the same command;
-the run continues at that step's eval. The manual's
+the run continues at that step's eval. A flow may instead block as a
+`decision` (a run that did its work and waits for a verdict elsewhere): it
+shows as waiting, not failed, and `./sous watch` re-checks it on its own.
+The manual's
 [first run](docs/manual.md#3-your-first-run) walks through what happens in
 between.
 
