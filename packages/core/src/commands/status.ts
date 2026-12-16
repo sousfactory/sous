@@ -21,7 +21,7 @@ import { isIssueNotFound } from "../ports/tracker.js";
 import { eventsFile, runDir, sessionFile } from "../session/paths.js";
 import { formatCost } from "../session/cost.js";
 import { estimatedEnd, historyStatus, spanStatus, type RecordStatus } from "../session/status.js";
-import { loadSession } from "../session/store.js";
+import { loadSession, UnreadableSessionError } from "../session/store.js";
 import { foldTimeline, spansByLane, visitLanes, type IterationSpan, type RunSegment, type Span, type Timeline } from "../session/timeline.js";
 import { iterationOf, logTail } from "../session/update.js";
 import { classifyLock, isProcessAlive, liveLocks } from "./lock.js";
@@ -232,9 +232,10 @@ export const renderStatus = (session: Session, timeline: Timeline, paths: Status
 /**
  * The states of the overview's rows, in the order the table lists them.
  * `waiting` is a run blocked as a decision: listed apart, outside the rows
- * that need attention.
+ * that need attention. `unreadable` is a run folder whose record this
+ * engine cannot load (another schema version, or one that fails the schema).
  */
-export const ROW_STATES = ["running", "blocked", "crashed", "interrupted", "ready", "waiting"] as const;
+export const ROW_STATES = ["running", "blocked", "crashed", "interrupted", "unreadable", "ready", "waiting"] as const;
 
 export type RowState = (typeof ROW_STATES)[number];
 
@@ -243,7 +244,7 @@ export type OverviewRun = {
   /** From the tracker; null when it did not answer or holds no such issue. */
   title: string | null;
   state: Exclude<RowState, "ready">;
-  /** The session's current step; null for a live lock whose run has written no session yet. */
+  /** The session's current step; null for a live lock whose run has written no session yet, and for an unreadable record. */
   step: string | null;
   /** When the state began (ISO): a running run's open span, else its last run's end; null when nothing recorded it. */
   since: string | null;
@@ -316,7 +317,9 @@ const stateOf = (session: Session, timeline: Timeline, livePid: number | undefin
   return { state: outcome === "blocked" && last.kind === "decision" ? "waiting" : outcome, since: segmentEnd(last, timeline.spans) };
 };
 
-const sessionsOf = async (runsRoot: string): Promise<{ session: Session; timeline: Timeline }[]> => {
+type Found = { session: Session; timeline: Timeline } | { unreadable: string };
+
+const sessionsOf = async (runsRoot: string): Promise<Found[]> => {
   let names: string[];
   try {
     names = await readdir(runsRoot);
@@ -324,14 +327,14 @@ const sessionsOf = async (runsRoot: string): Promise<{ session: Session; timelin
     return [];
   }
   const found = await Promise.all(
-    names.map(async (name) => {
+    names.map(async (name): Promise<Found[]> => {
       try {
         const session = await loadSession(sessionFile(runsRoot, name));
         if (session === undefined) return [];
         return [{ session, timeline: foldTimeline(await createFileEventLog(eventsFile(runsRoot, session.issue)).readAll()) }];
-      } catch {
-        // A session another engine wrote, or one caught half written: `sous status <issue>` names the problem.
-        return [];
+      } catch (error) {
+        // A record this engine cannot load is a row; one caught half written is not: `sous status <issue>` names the problem.
+        return error instanceof UnreadableSessionError ? [{ unreadable: name }] : [];
       }
     }),
   );
@@ -345,9 +348,12 @@ type EntryRuns = { runs: OverviewRun[]; done: number; doneIssues: Set<string> };
 /** The runs of the entry whose project root is `root`, from its runs folder and its live locks, in the table's order. */
 const runsOf = async (root: string, repoRoot: string, runsRoot: string, isAlive: (pid: number) => boolean): Promise<EntryRuns> => {
   const live = new Map((await liveLocks(root, isAlive)).map((l) => [l.issue, l.pid]));
-  const sessions = await sessionsOf(runsRoot);
+  const found = await sessionsOf(runsRoot);
+  const sessions = found.filter((f) => "session" in f);
   const runs: OverviewRun[] = [];
   const doneIssues = new Set<string>();
+  // The folder's name is the issue; a live lock on it is a run starting over, listed as running below.
+  for (const f of found) if ("unreadable" in f && !live.has(f.unreadable)) runs.push({ issue: f.unreadable, title: null, state: "unreadable", step: null, since: null, branch: null, worktree: null });
   for (const { session, timeline } of sessions) {
     const { state, since } = stateOf(session, timeline, live.get(session.issue));
     if (state === "done") doneIssues.add(session.issue);
@@ -360,8 +366,12 @@ const runsOf = async (root: string, repoRoot: string, runsRoot: string, isAlive:
   return { runs, done: doneIssues.size, doneIssues };
 };
 
-/** A run that `<labels>:ready` hands back to the daemon: it ended blocked, crashed or interrupted. */
-const handedBack = (run: OverviewRun): boolean => run.state !== "running";
+/**
+ * A run that `<labels>:ready` hands back to the daemon: it ended blocked,
+ * crashed or interrupted. An unreadable record is not: its row stays, so a
+ * ready issue whose run cannot start says why.
+ */
+const handedBack = (run: OverviewRun): boolean => run.state !== "running" && run.state !== "unreadable";
 
 const entryOf = async (entry: LookupEntry, lookup: Lookup, isAlive: (pid: number) => boolean): Promise<OverviewEntry> => {
   const settings = loadSettings(join(entry.root, SETTINGS_FILE));

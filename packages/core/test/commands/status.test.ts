@@ -506,6 +506,24 @@ describe("sous status: the overview", () => {
     ]);
   });
 
+  it("lists a run folder whose record this engine cannot load as unreadable among the rows needing attention, also when the issue is ready, and in --json", async () => {
+    const root = await repository("web");
+    await run(root, "3", "build", [start("r1", iso(0)), end("r1", iso(30), "crashed")]);
+    await mkdir(join(root, "runs", "7"), { recursive: true });
+    await writeFile(join(root, "runs", "7", "session.json"), JSON.stringify({ schemaVersion: 9, issue: "7", flow: "bench" }));
+    trackers.set("web", fakeTracker({ issues: [issue({ id: "3", title: "Crashed one" }), issue({ id: "7", title: "Old one", labels: ["sous:ready"] })] }));
+
+    const text = deps(root);
+    expect(await statusCommand([], text.deps)).toBe(0);
+    expect(text.out.join("\n")).toContain(["issue  title        state       step   since", "3      Crashed one  crashed     build  30m00s", "7      Old one      unreadable  -      -"].join("\n"));
+
+    const json = deps(root);
+    expect(await statusCommand(["--json"], json.deps)).toBe(0);
+    const entry = JSON.parse(json.out[0]!).entries[0];
+    expect(entry.runs.at(-1)).toEqual({ issue: "7", title: "Old one", state: "unreadable", step: null, since: null, branch: null, worktree: null });
+    expect(entry.ready).toEqual([]);
+  });
+
   it("says no issue needs attention when the only run waits on a decision", async () => {
     const root = await repository("web");
     await run(root, "7", "pull-request", [start("r1", iso(0)), { type: "run.end", at: iso(30), runId: "r1", outcome: "blocked", kind: "decision" }], true);

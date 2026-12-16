@@ -319,6 +319,42 @@ describe("sous watch", () => {
 
   });
 
+  for (const [kind, record, sentence] of [
+    ["another schema version", { schemaVersion: 9, issue: "7" }, "this run record has schema version 9 and this engine reads version 10; start the run over with --restart"],
+    ["a current-version record that fails the schema", { schemaVersion: 10, issue: "7" }, "this run record does not fit this engine: the record lacks flow; start the run over with --restart"],
+  ] as const) {
+    it(`blocks an issue whose run exited on ${kind}, the sentence as the comment and at warn, so it leaves sous:ready`, async () => {
+      seed(ready("7"));
+      const file = join(root, "runs", "7", "session.json");
+      await mkdir(join(root, "runs", "7"), { recursive: true });
+      await writeFile(file, JSON.stringify(record));
+      const log = fakeLogger();
+      const watcher = createWatcher(deps({ log }));
+      await watcher.pass();
+      spawned.children[0]?.exit({ code: 1, stderr: `sous run: ${file}: ${sentence}\n` });
+      await watcher.idle();
+      expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+      expect(tracker.posted).toEqual([{ issue: "7", body: `${file}: ${sentence}` }]);
+      expect(log.lines.warn.at(-1)).toBe(`#7: ${file}: ${sentence}`);
+      await watcher.pass();
+      expect(spawned.children).toHaveLength(1);
+    });
+  }
+
+  it("blocks a rerun after a crash on an unreadable record with the sentence, not the crash comment", async () => {
+    seed(issue({ id: "7", labels: ["type:task", "sous:running"] }));
+    await holdLock("7", 999999);
+    const file = join(root, "runs", "7", "session.json");
+    await mkdir(join(root, "runs", "7"), { recursive: true });
+    await writeFile(file, JSON.stringify({ schemaVersion: 8 }));
+    const watcher = createWatcher(deps());
+    await watcher.pass();
+    spawned.children[0]?.exit({ code: 1 });
+    await watcher.idle();
+    expect(tracker.posted).toEqual([{ issue: "7", body: `${file}: this run record has schema version 8 and this engine reads version 10; start the run over with --restart` }]);
+    expect(tracker.issues.get("7")?.labels).toEqual(["type:task", "sous:blocked"]);
+  });
+
   it("runs an issue it gave up on again in the same daemon once a human sets sous:ready, with its one rerun back", async () => {
     seed(issue({ id: "7", labels: ["type:task", "sous:running"] }));
     await holdLock("7", 999999);

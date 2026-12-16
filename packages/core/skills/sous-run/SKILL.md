@@ -63,7 +63,7 @@ ui: <url | not running (sous ui)>
   an `entry` column comes first. A title that starts with the entry's
   name and a colon (`<name>: …`) drops that prefix, so the row stays
   short. Sort the rows by state (running,
-  blocked, crashed, interrupted, ready, waiting), then by the entries' order in
+  blocked, crashed, interrupted, unreadable, ready, waiting), then by the entries' order in
   the JSON, then by issue number; do this yourself, whatever order the
   JSON lists them in. `since` is an ISO time; print how
   long ago (`12m`, `3h`, `2d`). An empty table is the line `no issue needs

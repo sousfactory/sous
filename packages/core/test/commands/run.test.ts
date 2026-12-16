@@ -472,6 +472,29 @@ describe("runCommand", () => {
     expect(err).toEqual(['sous run: #7 was started with flow "other"; run `sous run 7 --flow other` or pass --restart']);
   });
 
+  it("refuses a run record of another schema version in one sentence, the validator list at debug, without claiming the issue", async () => {
+    const file = sessionFile(runs(), "7");
+    await mkdir(runDir(runs(), "7"), { recursive: true });
+    await writeFile(file, JSON.stringify({ ...createSession({ flow: "walk", issue: "7", title: "t", branch: BRANCH, specDir: "s", entry: "start" }), schemaVersion: 9 }));
+    expect(await runCommand(["7", "--flow", "walk", "--log", "debug"], deps())).toBe(1);
+    expect(err).toEqual([`sous run: ${file}: this run record has schema version 9 and this engine reads version 10; start the run over with --restart`]);
+    expect(out).toContain(`${file}: /schemaVersion must be equal to constant`);
+    expect(tracker.claims).toEqual([]);
+    expect(opened).toEqual([]);
+    expect(await lockExists()).toBe(false);
+  });
+
+  it("refuses a current-version run record that fails the schema with its first problem, the list only at debug", async () => {
+    const file = sessionFile(runs(), "7");
+    await mkdir(runDir(runs(), "7"), { recursive: true });
+    const old = createSession({ flow: "walk", issue: "7", title: "t", branch: BRANCH, specDir: "s", entry: "start" });
+    await writeFile(file, JSON.stringify({ ...old, scopes: { "7": { "hello-world": { visits: 1, ok: true, log: "", commits: [] } } } }));
+    expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(1);
+    expect(err).toEqual([`sous run: ${file}: this run record does not fit this engine: step hello-world of scope 7 lacks costUnknown; start the run over with --restart`]);
+    expect(out.some((l) => l.includes("must have required property"))).toBe(false);
+    expect(tracker.claims).toEqual([]);
+  });
+
   it("reports a finished session without opening a sandbox", async () => {
     await saveSession(sessionFile(runs(), "7"), { ...createSession({ flow: "walk", issue: "7", title: "t", branch: "b", specDir: "s", entry: "done" }), closed: true });
     expect(await runCommand(["7", "--flow", "walk"], deps())).toBe(0);

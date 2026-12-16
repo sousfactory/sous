@@ -21,7 +21,7 @@ describe("listRows", () => {
       ["proj-a.1", "error"],
     ]);
     const error = rows.find((r) => r.kind === "error" && r.issue === "68");
-    expect(error?.kind === "error" && error.error).toMatch(/^\/schemaVersion|must have required property/);
+    expect(error?.kind === "error" && error.error).toBe("this run record has schema version 4 and this engine reads version 10; start the run over with --restart");
     expect(error?.kind === "error" && error.error).not.toContain(root);
   });
 

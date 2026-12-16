@@ -35,7 +35,7 @@ import type { BranchSyncEvent, RunOutcome } from "../session/events.js";
 import { branchName, eventsFile, existingSpecDirName, runDir, sessionFile, specDirName } from "../session/paths.js";
 import { createRenderer } from "../session/render.js";
 import { readSpec } from "../session/spec.js";
-import { filePersist, loadSession } from "../session/store.js";
+import { filePersist, loadSession, UnreadableSessionError } from "../session/store.js";
 import { createSession, markClosed, setSpecDir } from "../session/update.js";
 import { acquireLock, createRepoLock, describeLock, isProcessAlive, lockPath, repoLockPath } from "./lock.js";
 import { formatError } from "./validate.js";
@@ -383,7 +383,16 @@ export const runCommand = async (args: readonly string[], deps: RunDeps): Promis
       out(`restart: removed ${run}, the worktree and branch ${branch}`);
     }
 
-    const existing = await loadSession(sessionFile(runs, issue.id));
+    let existing: Session | undefined;
+    try {
+      existing = await loadSession(sessionFile(runs, issue.id));
+    } catch (error) {
+      // Read before the claim: the issue keeps its labels, and the one sentence says what to do.
+      if (!(error instanceof UnreadableSessionError)) throw error;
+      log.debug(error.detail);
+      err(`sous run: ${error.message}`);
+      return 1;
+    }
     if (existing !== undefined && existing.flow !== flow.name) {
       err(`sous run: ${issue.ref} was started with flow "${existing.flow}"; run \`sous run ${parsed.issue} --flow ${existing.flow}\` or pass --restart`);
       return 1;

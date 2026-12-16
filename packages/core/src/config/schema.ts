@@ -58,6 +58,28 @@ export const validator = (schema: SchemaObject): ((value: unknown) => string | u
   return (value) => (validate(value) ? undefined : describe(validate.errors));
 };
 
+/** One violation as the schema saw it: where (the path's segments), which rule, and its parameters. */
+export type Violation = { path: string[]; keyword: string; params: Record<string, unknown>; message: string };
+
+/**
+ * Returns the violations as data and as the one-line list `checker` prints,
+ * for a caller that words the first one for a human and keeps the list as detail.
+ */
+export const violations = (schema: SchemaObject): ((value: unknown) => { list: Violation[]; text: string } | undefined) => {
+  const validate = ajv.compile(schema);
+  return (value) => {
+    if (validate(value)) return undefined;
+    const errors = validate.errors ?? [];
+    const list = errors.map((e) => ({
+      path: e.instancePath === "" ? [] : e.instancePath.slice(1).split("/").map((s) => s.replace(/~1/g, "/").replace(/~0/g, "~")),
+      keyword: e.keyword,
+      params: e.params as Record<string, unknown>,
+      message: e.message ?? e.keyword,
+    }));
+    return { list, text: describe(errors) };
+  };
+};
+
 /** Lets `validate` reject a broken output schema in a step before a run reaches it. */
 export const schemaProblem = (schema: unknown): string | undefined => {
   try {

@@ -6,7 +6,7 @@ import { DEFAULT_SETTINGS } from "../../src/config/settings.js";
 import { recordVisit, type Session } from "../../src/exec/scope.js";
 import { branchName, eventsFile, runDir, runsRoot, sessionFile, slugify, specDir, specDirName } from "../../src/session/paths.js";
 import { checker } from "../../src/config/schema.js";
-import { backupFile, filePersist, loadSession, parseSession, saveSession, SESSION_SCHEMA } from "../../src/session/store.js";
+import { backupFile, filePersist, loadSession, parseSession, saveSession, SESSION_SCHEMA, UnreadableSessionError } from "../../src/session/store.js";
 import {
   appendHistory,
   bumpIteration,
@@ -119,13 +119,16 @@ describe("store", () => {
     await expect(loadSession(path)).rejects.toThrow(/JSON/);
   });
 
-  it("rejects a file of another schema version, naming the file and the violation", async () => {
+  it("rejects a file of another schema version in one sentence: the file, both versions and --restart, the validator list as detail", async () => {
     const path = join(dir, "session.json");
     await saveSession(path, { ...fresh(), schemaVersion: 3 } as unknown as Session);
-    await expect(loadSession(path)).rejects.toThrow(/session\.json: \/schemaVersion must be equal to constant/);
+    const error = await loadSession(path).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(UnreadableSessionError);
+    expect((error as Error).message).toBe(`${path}: this run record has schema version 3 and this engine reads version 10; start the run over with --restart`);
+    expect((error as UnreadableSessionError).detail).toMatch(/session\.json: \/schemaVersion must be equal to constant/);
   });
 
-  it("accepts schema 9's step cost and rejects a schema 8 file with the another-schema error", async () => {
+  it("accepts schema 9's step cost and rejects a schema 8 file with the another-schema sentence", async () => {
     const costed: Session = { ...fresh(), scopes: { "12": { fix: { visits: 2, ok: true, log: "", output: undefined, commits: [], costUsd: 3, costUnknown: 1 } } } };
     expect(parseSession(JSON.parse(JSON.stringify(costed)), "f")).toEqual(costed);
     expect(() => parseSession({ ...costed, scopes: { "12": { fix: { visits: 1, ok: true, log: "", commits: [], costUsd: -1, costUnknown: 0 } } } }, "f")).toThrow(/costUsd must be >= 0/);
@@ -133,7 +136,23 @@ describe("store", () => {
     const path = join(dir, "session.json");
     const { scopes: _s, ...rest } = fresh();
     await writeFile(path, JSON.stringify({ ...rest, schemaVersion: 8, scopes: { "12": { fix: { visits: 1, ok: true, log: "", commits: [] } } } }));
-    await expect(loadSession(path)).rejects.toThrow(/session\.json: \/schemaVersion must be equal to constant/);
+    await expect(loadSession(path)).rejects.toThrow(`${path}: this run record has schema version 8 and this engine reads version 10; start the run over with --restart`);
+  });
+
+  it("rejects a current-version file that fails the schema with its first problem in plain words, the validator list as detail", async () => {
+    const path = join(dir, "session.json");
+    await writeFile(path, JSON.stringify({ ...fresh(), scopes: { "7": { "hello-world": { visits: 1, ok: true, log: "", commits: [] } } } }));
+    const error = await loadSession(path).catch((e: unknown) => e);
+    expect((error as Error).message).toBe(`${path}: this run record does not fit this engine: step hello-world of scope 7 lacks costUnknown; start the run over with --restart`);
+    expect((error as UnreadableSessionError).detail).toBe(`${path}: /scopes/7/hello-world must have required property 'costUnknown'`);
+  });
+
+  it("names the .bak file when the unreadable record is the previous checkpoint", async () => {
+    const path = join(dir, "session.json");
+    await writeFile(backupFile(path), JSON.stringify({ ...fresh(), schemaVersion: 9 }));
+    await expect(loadSession(path)).rejects.toThrow(`${backupFile(path)}: this run record has schema version 9 and this engine reads version 10; start the run over with --restart`);
+    await writeFile(backupFile(path), JSON.stringify({ ...fresh(), extra: 1 }));
+    await expect(loadSession(path)).rejects.toThrow(`${backupFile(path)}: this run record does not fit this engine: the record has the unknown field extra; start the run over with --restart`);
   });
 
   it("is read by the previous engine (schema 9, no engine property) as another schema version, not as an extra property", () => {

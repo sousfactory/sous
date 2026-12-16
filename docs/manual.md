@@ -1242,7 +1242,8 @@ sous ui [--port n]                    # the run viewer on 127.0.0.1:4680, or the
 unless `--flow` names one. `sous status` without an issue prints the
 factory overview: the single repository or the home's entries with their
 trackers, whether a daemon and the run viewer are up, and one row per
-running, blocked, crashed, interrupted and ready issue, then, under
+running, blocked, crashed, interrupted, unreadable (a run record this
+engine cannot load) and ready issue, then, under
 `waiting on a decision`, each run blocked as a decision with the state
 `waiting` (`--json` lists it among the runs with that state). It reads the
 tracker only for titles and ready issues, says so in a note when an
@@ -1776,7 +1777,7 @@ lock, a blocker the tracker cannot follow) is reported once per daemon,
 again only when the reason changes. An idle daemon at `info` prints
 nothing; at `debug` each poll shows that it is alive. `./sous status` shows the daemon (its pid and since when,
 or none) and one row per issue in this order: running, blocked,
-crashed, interrupted, then ready, the issues carrying `<labels>:ready`
+crashed, interrupted, unreadable, then ready, the issues carrying `<labels>:ready`
 (an issue handed back after a block, a crash or an interrupt among
 them), and apart from those the runs waiting on a decision.
 
@@ -2070,7 +2071,7 @@ commits the rename with the spec. Nothing renames it before that.
 | The run stops `blocked` at `review` and you disagree with a finding | Edit the spec in the worktree (`specs/<id>-*/spec.md` on the branch) or the issue body, then run the same command. Both are read again at start, the recorded findings fail the eval, and a fresh reviewer judges against the edited text; the old reviewer session is not resumed. |
 | `WARN: no checks configured` in every eval log | `CHECKS` in `steps/verify/eval.ts` is empty; [how-to 13](#13-change-the-check-commands). |
 | `another sous run holds .sous/locks/<id>.lock` | That issue is already running; `./sous status` lists it with its current step. If the pid is dead, the message says `stale`: delete the file. |
-| `session.json: /schemaVersion must be equal to constant` | A run folder from another engine's schema version (10 since `engine` was recorded): an older engine's run read by a newer one, or the other way round; `sous ui` shows both versions. Finish it with the engine that started it, or delete `runs/<id>/` (and the worktree) or `--restart`. |
+| `sous run: …/runs/<id>/session.json: this run record has schema version 9 and this engine reads version 10; start the run over with --restart`, or `… this run record does not fit this engine: step <step> of scope <id> lacks costUnknown; …` | A run folder an older or newer engine wrote (another schema version, or the current one missing a field the schema now requires); `sous ui` shows both versions and `--log debug` the validator's full list. `sous run <id> --restart`, or finish it with the engine that started it. `sous status` lists it as `unreadable`; under `sous watch` the issue is blocked with this sentence as the comment, so after the restart set `<labels>:ready` to hand it back. |
 | ``sous run: #12 was started with flow "feature"; run `sous run 12 --flow feature` or pass --restart`` | A run record exists for another flow, and this run picks another; continue that flow or restart. |
 | The UI shows a step as "Crashed (no end recorded)" | The process died without writing `run.end`; `./sous status` lists every such run as `crashed`, no need to read `runs/` by hand. Run the same command; it re-enters at the open step. |
 | The agent's answer "did not match the schema" twice | The `run.output` schema and the prompt disagree, or the model cannot produce it; compare the printed contract in the agent log with the schema. |

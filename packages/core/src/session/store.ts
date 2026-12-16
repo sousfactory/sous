@@ -11,7 +11,8 @@
 import { mkdir, open, readFile, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { BLOCK_KINDS } from "../config/flow.js";
-import { checker } from "../config/schema.js";
+import { checker, violations, type Violation } from "../config/schema.js";
+import { SousError } from "../exec/errors.js";
 import { SCHEMA_VERSION, type Session } from "../exec/scope.js";
 
 const stepRecord = {
@@ -89,6 +90,79 @@ const check = checker<Session>(SESSION_SCHEMA);
 /** Throws a `SousError` naming `file` when `value` is not a current-schema session. */
 export const parseSession = (value: unknown, file: string): Session => check(value, file);
 
+const violationsOf = violations(SESSION_SCHEMA);
+
+/**
+ * A run record this engine cannot load: its message is the one sentence a
+ * human acts on (the file, what is wrong, `--restart`), `detail` the full
+ * validator list for the debug level.
+ */
+export class UnreadableSessionError extends SousError {
+  constructor(
+    message: string,
+    readonly file: string,
+    readonly detail: string,
+  ) {
+    super(message);
+  }
+}
+
+const RESTART = "start the run over with --restart";
+
+/** Where a violation is, for a reader of the record rather than of JSON Pointer. */
+const placeOf = (path: readonly string[]): string => {
+  const [top, scope, step, ...rest] = path;
+  if (top === "scopes" && scope !== undefined && step !== undefined) {
+    const where = `step ${step} of scope ${scope}`;
+    return rest.length === 0 ? where : `${rest.join(".")} of ${where}`;
+  }
+  if (top === "scopes" && scope !== undefined) return `scope ${scope}`;
+  return path.length === 0 ? "the record" : path.join(".");
+};
+
+const list = (values: unknown): string => (Array.isArray(values) ? values.map(String).join(", ") : String(values));
+
+/** What is wrong, without the validator's `must` wording. */
+const wrongOf = (v: Violation): string => {
+  switch (v.keyword) {
+    case "required":
+      return `lacks ${String(v.params["missingProperty"])}`;
+    case "additionalProperties":
+      return `has the unknown field ${String(v.params["additionalProperty"])}`;
+    case "type":
+      return `is not of type ${list(v.params["type"]).replace(", ", " or ")}`;
+    case "enum":
+      return `is none of ${list(v.params["allowedValues"])}`;
+    case "minimum":
+      return `is below ${String(v.params["limit"])}`;
+    case "minLength":
+      return "is empty";
+    default:
+      return `is invalid (${v.message})`;
+  }
+};
+
+const versionOf = (value: unknown): string => {
+  const found = typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>)["schemaVersion"] : undefined;
+  return found === undefined ? "none" : JSON.stringify(found);
+};
+
+/**
+ * The session in `value`, or an `UnreadableSessionError`: a record of
+ * another schema version names both versions, any other one its first
+ * problem in plain words.
+ */
+const loadParsed = (value: unknown, file: string): Session => {
+  const found = violationsOf(value);
+  if (found === undefined) return value as Session;
+  const version = versionOf(value);
+  const message =
+    version !== String(SCHEMA_VERSION)
+      ? `${file}: this run record has schema version ${version} and this engine reads version ${SCHEMA_VERSION}; ${RESTART}`
+      : `${file}: this run record does not fit this engine: ${placeOf(found.list[0]?.path ?? [])} ${found.list[0] === undefined ? "is invalid" : wrongOf(found.list[0])}; ${RESTART}`;
+  throw new UnreadableSessionError(message, file, `${file}: ${found.text}`);
+};
+
 /** Where and how the executor writes the session; injected so tests need no file. */
 export type Persist = (session: Session) => Promise<void>;
 
@@ -111,13 +185,14 @@ const readIfPresent = async (path: string): Promise<string | undefined> => {
 /**
  * The session, or the previous checkpoint when only that is left, or
  * `undefined` when the run has none. A file that is present but not a
- * session is an error: the run is not silently started over.
+ * session is an error, an `UnreadableSessionError` when it is JSON: the run
+ * is not silently started over.
  */
 export const loadSession = async (path: string): Promise<Session | undefined> => {
   const raw = await readIfPresent(path);
-  if (raw !== undefined) return parseSession(JSON.parse(raw), path);
+  if (raw !== undefined) return loadParsed(JSON.parse(raw), path);
   const backup = await readIfPresent(backupFile(path));
-  return backup === undefined ? undefined : parseSession(JSON.parse(backup), backupFile(path));
+  return backup === undefined ? undefined : loadParsed(JSON.parse(backup), backupFile(path));
 };
 
 /** Writes and flushes `content` to `path` before returning, so a rename of it moves complete data. */

@@ -34,7 +34,7 @@ import { chooseLevel, type Logger, type LogLevel } from "../ports/logger.js";
 import { byId, stateLabels, type Issue } from "../ports/tracker.js";
 import { isEvent, type Event } from "../session/events.js";
 import { eventsFile, sessionFile } from "../session/paths.js";
-import { loadSession } from "../session/store.js";
+import { loadSession, UnreadableSessionError } from "../session/store.js";
 import { createRenderer } from "../session/render.js";
 import { routeIssue, type Route } from "../config/repos.js";
 import { lookupOf, type Lookup, type LookupEntry } from "../lookup.js";
@@ -276,6 +276,24 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
     log.warn(`${name(issue)}: crashed again; set ${blocked}, logs in ${logs}`);
   };
 
+  /**
+   * Blocks an issue whose run record this engine cannot load, with the
+   * store's sentence as the comment: the run failed before its claim, so
+   * without it the issue would stay ready and the reason nowhere. True when
+   * it blocked.
+   */
+  const blockIfUnreadable = async (issue: Issue): Promise<boolean> => {
+    try {
+      await loadSession(sessionFile(dirs.runs, issue.id));
+      return false;
+    } catch (error) {
+      if (!(error instanceof UnreadableSessionError)) return false;
+      await tracker.block(issue.id, error.message);
+      log.warn(`${name(issue)}: ${error.message}`);
+      return true;
+    }
+  };
+
   const start = (issue: Issue, flow: string, rerun: boolean, note: string): void => {
     const [command = "sous", ...prefix] = deps.engine;
     // The resolved flow is passed on, so the run takes exactly the daemon's choice and the line names it.
@@ -306,7 +324,8 @@ const createRepoWatcher = (repo: WatchRepo, deps: WatchDeps, report: Reporter, s
         log.warn(`${name(issue)}: ${line} exited with ${result.code ?? result.signal}${why !== undefined ? `: ${why}` : ""}`);
       }
       try {
-        if (rerun && !interrupted) await blockIfCrashed(issue);
+        const unreadable = result.code !== 0 && !interrupted && (await blockIfUnreadable(issue));
+        if (rerun && !interrupted && !unreadable) await blockIfCrashed(issue);
         if (!interrupted) {
           const after = await tracker.getIssue(issue.id);
           if (after.state === "open" && after.labels.includes(ready)) leftReady.set(issue.id, labelsKey(after));

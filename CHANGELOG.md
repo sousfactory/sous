@@ -59,6 +59,21 @@ are described in their annotated tag messages (`git tag -n99 v0.3.0`).
   branch. A project on the starter's `feature` flow sets `remote:` and
   authenticates `gh`, or routes `sync` back to `merge`.
 
+### Changed
+
+- **An unreadable run record says what to do, and the daemon blocks on it.**
+  A `session.json` from another schema version, or one on the current
+  version that fails the schema, made `sous run` exit 1 with the
+  validator's raw list. It now prints one line: the record's path, both
+  schema versions (or the first problem in plain words, such as `step
+  hello-world of scope 7 lacks costUnknown`) and `--restart` as the way
+  out; the full list is logged at `debug`. `sous watch` blocks such an
+  issue with that line as the comment and logs it at `warn`, instead of
+  leaving it `<labels>:ready` and skipping it in silence. `sous status`
+  lists the run folder under the rows needing attention with the new state
+  `unreadable`, also in `--json`. A `session.json` that is not JSON keeps
+  its error.
+
 ## 0.11.0
 
 ### Added
