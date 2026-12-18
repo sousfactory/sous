@@ -2,10 +2,10 @@
 
 *Agents do the work. The graph decides what happens next.*
 
-**A software factory for coding agents, on your machine.** `sous` runs your
-software development flow with coding agents: implement, review, fix,
-merge, or any step you write. The flow is a deterministic graph in YAML,
-like a GitHub Actions workflow.
+**A software factory, defined as code.** Your development flow is a graph
+in YAML, in your repo: implement, review, fix, merge, or any step you write.
+The steps, prompts and checks live next to the code they build. Runs
+wherever you start it, with the agent CLI you already have.
 
 This package is the engine: the executor, the `sous` CLI, the trackers
 (GitHub, beads, local files, or a module of your own), the sandbox, the run

@@ -11,17 +11,18 @@
 
 [Homepage](https://sousfactory.com) · [Manual](docs/manual.md) · [npm](https://www.npmjs.com/package/sous-factory)
 
-# A software factory for coding agents, on your machine.
+# A software factory, defined as code.
 
-sous runs your software development flow with coding agents: implement,
-review, fix, merge, or any step you write. The flow is a deterministic graph
-in YAML, like a GitHub Actions workflow, so the agents do the work and the
-graph decides what happens next.
+Your development flow is a graph in YAML, in your repo: implement, review,
+fix, merge, or any step you write. The steps, prompts and checks live next
+to the code they build, so the factory is versioned, reviewed and tested
+like everything else in the repository.
 
-CLI first, with an optional live UI. Runs locally with the `claude`, `codex`,
-`opencode` or `copilot` CLI you already have; not a hosted service. A run is either steered from a
-session with `sous run`, or started in the background by `sous watch`
-once its issue carries `sous:ready`, set by a human or by `/sous-plan`.
+CLI first, with an optional live UI. Runs wherever you start it, with the
+`claude`, `codex`, `opencode` or `copilot` CLI you already have. A run is
+either steered from a session with `sous run`, or started in the background
+by `sous watch` once its issue carries `sous:ready`, set by a human or by
+`/sous-plan`.
 
 ## What it looks like
 
